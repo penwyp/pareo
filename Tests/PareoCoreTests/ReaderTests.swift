@@ -213,3 +213,32 @@ struct LayoutTests {
         #expect(Diagrams.layout(source,width:400).source == source)
     }
 }
+
+struct ExtremeTests {
+    @Test(.serialized) func nearTenMiBChineseMixed() {
+        let section = "# 中文技术文档\n\n" + String(repeating:"数据写入延迟与资源管理 mixed emoji 🧠",count:260) + "\n\n"
+        let n = (10*1024*1024)/section.utf8.count
+        let source = String(repeating:section,count:n)
+        let doc = Reader.parse(source)
+        #expect(doc.byteCount <= 10*1024*1024)
+        #expect(doc.byteCount > 10_000_000)
+        #expect(doc.headings.count == n)
+        let output = TerminalRenderer.render(doc,width:120)
+        #expect(output.contains("中文技术文档"))
+        #expect(output.contains("mixed emoji"))
+        #expect(output.components(separatedBy:"🧠").count-1 == n*260)
+    }
+    @Test(arguments:["e\u{301}","👩🏽‍💻","🇨🇳","❤️","文\u{FE0F}","한글","\u{1100}\u{1161}"],[7,20,40])
+    func noGraphemeLoss(s:String,width:Int) {
+        let text=String(repeating:s+" ",count:30)
+        let wrapped=TerminalRenderer.wrap(text,width:width)
+        #expect(wrapped.replacingOccurrences(of:"\n",with:"")==text)
+        #expect(wrapped.split(separator:"\n").allSatisfy{TerminalRenderer.columns(String($0))<=width})
+    }
+    @Test func nestingAndMalformedFence() {
+        let nested = Reader.parse("> Quote\n>\n> - A\n>   - B\n\n~~~mermaid\nnot a diagram\n~~~\n\n# End")
+        #expect(nested.headings.last?.text=="End")
+        #expect(nested.diagramCount==1)
+        #expect(TerminalRenderer.render(nested,width:80).contains("not a diagram"))
+    }
+}

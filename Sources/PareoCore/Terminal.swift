@@ -56,27 +56,42 @@ public struct TerminalOptions: Sendable {
 public enum TerminalRenderer {
     // Do not emit control sequences supplied by a document (including OSC hyperlinks).
     public static func safe(_ string: String) -> String {
-        String(String.UnicodeScalarView(string.unicodeScalars.filter { s in
+        if string.utf8.allSatisfy({ $0 == 10 || $0 == 9 || (32...126).contains($0) }) { return string }
+        if string.unicodeScalars.allSatisfy({ $0 == "\n" || $0 == "\t" || ($0.value >= 32 && !(127...159).contains($0.value)) }) { return string }
+        return String(String.UnicodeScalarView(string.unicodeScalars.filter { s in
             s == "\n" || s == "\t" || (s.value >= 32 && !(127...159).contains(s.value))
         }))
     }
     public static func columns(_ string: String) -> Int {
-        string.reduce(0) { sum, ch in sum + cells(ch) }
+        if string.utf8.allSatisfy({ (32...126).contains($0) }) { return string.utf8.count }
+        return string.reduce(0) { sum, ch in sum + cells(ch) }
     }
     private static func cells(_ c: Character) -> Int {
         if c == "\t" { return 4 }
         if c.isNewline { return 0 }
         if c.unicodeScalars.contains(where: { s in
             let n = s.value
-            return (0x1100...0x115F).contains(n) || (0x2E80...0xA4CF).contains(n) ||
-                (0xAC00...0xD7A3).contains(n) || (0xF900...0xFAFF).contains(n) ||
-                (0xFE10...0xFE6F).contains(n) || (0xFF00...0xFF60).contains(n) ||
+            return (0x1100...0x115F).contains(n) || (0x2E80...0xA4CF).contains(n)  ||
+                (0xAC00...0xD7A3).contains(n) || (0xF900...0xFAFF).contains(n)  ||
+                (0xFE10...0xFE6F).contains(n) || (0xFF00...0xFF60).contains(n)  ||
                 (0x1F000...0x1FAFF).contains(n) || (0x20000...0x3FFFF).contains(n)
         }) { return 2 }
         return 1
     }
     public static func wrap(_ text: String, width: Int) -> String {
         let width = max(2,width)
+        if text.utf8.allSatisfy({ $0 < 128 }) {
+            var bytes:[UInt8] = []; bytes.reserveCapacity(text.utf8.count + text.utf8.count/width + 1)
+            var column=0
+            for byte in text.utf8 {
+                if byte == 10 || byte == 13 { bytes.append(byte); column=0; continue }
+                let size=byte == 9 ? 4 : 1
+                if column>0 && column+size>width { bytes.append(10); column=0 }
+                bytes.append(byte); column+=size
+            }
+            return String(decoding:bytes,as:UTF8.self)
+        }
+        if let scalar = simpleScalarWrap(text,width:width) { return scalar }
         var result = ""; var column = 0
         for c in text {
             if c.isNewline { result.append(c); column = 0; continue }
@@ -85,6 +100,35 @@ public enum TerminalRenderer {
             result.append(c); column += size
         }
         return result
+    }
+    // Fast path for ASCII/CJK/precomposed Hangul and standalone emoji.
+    // Anything that can form multi-scalar graphemes (combining marks, ZWJ,
+    // variation selectors, regional indicators, skin tones) falls back to
+    // Character-based wrapping; never cut a UTF-8 scalar or grapheme.
+    private static func simpleScalarWrap(_ text:String,width:Int) -> String? {
+        let input=Array(text.utf8)
+        var output:[UInt8]=[];output.reserveCapacity(input.count+input.count/width+1)
+        var i=0;var column=0
+        while i<input.count {
+            let byte=input[i]
+            if byte<128 {
+                if byte==10 || byte==13 {output.append(byte);column=0;i+=1;continue}
+                let size=byte==9 ? 4:1
+                if column>0 && column+size>width {output.append(10);column=0}
+                output.append(byte);column+=size;i+=1;continue
+            }
+            let n = byte<224 ? 2 : byte<240 ? 3:4
+            guard i+n<=input.count else{return nil}
+            var cp=UInt32(byte & (n==2 ? 0x1F : n==3 ? 0x0F : 0x07))
+            for j in 1..<n {cp=(cp<<6)|UInt32(input[i+j]&0x3F)}
+            let wide=(0x3400...0x9FFF).contains(cp)||(0x3041...0x3096).contains(cp)||(0x30A1...0x30FA).contains(cp) ||
+                (0xAC00...0xD7A3).contains(cp)||(0xF900...0xFAFF).contains(cp)||(0x20000...0x3FFFF).contains(cp) ||
+                ((0x1F300...0x1FAFF).contains(cp) && !(0x1F3FB...0x1F3FF).contains(cp))
+            guard wide else{return nil}
+            if column>0 && column+2>width {output.append(10);column=0}
+            for j in 0..<n {output.append(input[i+j])};column+=2;i+=n
+        }
+        return String(decoding:output,as:UTF8.self)
     }
     public static func render(_ doc: ReadingDocument, width: Int, color: Bool = false, theme: TerminalOptions.Theme = .auto) -> String {
         var output = ""

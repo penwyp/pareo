@@ -24,13 +24,22 @@ jobs:
       - name: Native App and core tests
         run: |
           set -o pipefail
-          swift test --enable-code-coverage -j 6 2>&1 | tee native-tests.log
+          PAREO_RENDER_DIR="$PWD/native-render" swift test --enable-code-coverage -j 6 2>&1 | tee native-tests.log
       - name: Core line coverage
         run: |
           bin="$(swift build --show-bin-path)"
           xcrun llvm-cov report "$bin/PareoPackageTests.xctest/Contents/MacOS/PareoPackageTests" -instr-profile="$bin/codecov/default.profdata" Sources/PareoCore/*.swift | tee coverage.txt
           python3 -c 'import re; s=open("coverage.txt").read(); a=re.findall(r"^TOTAL\s+.*", s, re.M)[-1].split(); assert float(a[9].rstrip("%")) > 80, a'
+      - name: CLI integration and product coverage
+        run: |
+          bin="$(swift build --show-bin-path)"
+          mkdir -p "$bin/cli-profile"
+          LLVM_PROFILE_FILE="$bin/cli-profile/%p.profraw" python3 scripts/cli-smoke.py "$bin/pareo"
+          xcrun llvm-profdata merge -sparse "$bin/codecov/default.profdata" "$bin"/cli-profile/*.profraw -o "$bin/product.profdata"
+          xcrun llvm-cov report "$bin/PareoPackageTests.xctest/Contents/MacOS/PareoPackageTests" -object "$bin/pareo" -instr-profile="$bin/product.profdata" Sources/PareoCore/*.swift Sources/PareoApp/*.swift Sources/PareoCLI/*.swift | tee product-coverage.txt
+          python3 -c 'import re; s=open("product-coverage.txt").read(); a=re.findall(r"^TOTAL\s+.*",s,re.M)[-1].split(); assert float(a[9].rstrip("%"))>80,a'
       - name: Build distributable native app
+        if: always()
         run: bash scripts/build-native.sh
       - uses: actions/upload-artifact@v4
         if: always()
@@ -40,3 +49,5 @@ jobs:
             dist/
             coverage.txt
             native-tests.log
+            product-coverage.txt
+            native-render/

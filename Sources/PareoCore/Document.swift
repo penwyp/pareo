@@ -139,7 +139,7 @@ private struct Builder {
                     rest = rest.dropFirst(part.count)
                     if length >= 12_000 {
                         append(kind, line: row, runs: current, level: level, info: info, continuesPrevious: continuation)
-                        row += current.reduce(0) { $0 + $1.text.filter { $0 == "\n" }.count }
+                        row += current.reduce(0) { $0 + $1.text.utf8.reduce(0) { $0 + ($1 == 10 ? 1 : 0) } }
                         current = []; length = 0; continuation = true
                     }
                 }

@@ -43,3 +43,6 @@ build/
 # Native Swift rebuild
 .build/
 .swiftpm/
+
+*.profraw
+*.profdata

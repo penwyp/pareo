@@ -3,6 +3,7 @@ import SwiftUI
 import AppKit
 import PDFKit
 import ImageIO
+import CryptoKit
 import UniformTypeIdentifiers
 import PareoCore
 import MermaidRender
@@ -54,6 +55,7 @@ struct ReaderSettings: View {
         Form {
             Picker("页面", selection: $paper) { ForEach(Paper.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
             Slider(value: $font, in: 12...26, step: 1) { Text("正文 \(Int(font)) pt") }
+            Button("清除图形缓存") { Task { await DiagramCache.shared.clear() } }
             Picker("阅读栏", selection: $width) {
                 Text("紧凑").tag(760.0); Text("标准").tag(1000.0); Text("全宽").tag(0.0)
             }
@@ -62,9 +64,16 @@ struct ReaderSettings: View {
 }
 
 private actor DocumentLoader {
-    func load(_ url: URL) -> Result<ReadingDocument, Error> {
+    private var active = 0
+    func load(_ url: URL) async -> Result<ReadingDocument, Error> {
+        while active >= 2 {
+            if Task.isCancelled { return .failure(CancellationError()) }
+            try? await Task.sleep(for:.milliseconds(10))
+        }
         if Task.isCancelled { return .failure(CancellationError()) }
-        return Result { try Reader.read(url) }
+        active += 1
+        defer { active -= 1 }
+        return await Task.detached(priority:.userInitiated) { Result { try Reader.read(url) } }.value
     }
 }
 @MainActor final class ReaderModel: ObservableObject {
@@ -74,6 +83,7 @@ private actor DocumentLoader {
     @Published var anchor: String?
     @Published var openURL: URL?
     @Published var query = ""
+    @Published private(set) var revision = UUID()
     private var job: Task<Void, Never>?
     private var generation = UUID()
     private var history: [URL] = []
@@ -85,9 +95,8 @@ private actor DocumentLoader {
     func back() { if let url = history.popLast() { open(url, remember: false) } }
     func open(_ url: URL, remember: Bool = true, preserve: Bool = false) {
         let old = anchor, line = document?.blocks.first(where: { $0.id == old })?.line
-        if remember, let previous = openURL, previous != url { history.append(previous) }
-        if openURL != url { query = ""; if !preserve { anchor = nil } }
-        openURL = url; busy = true; error = nil; job?.cancel()
+        let previous = openURL
+        busy = true; error = nil; job?.cancel()
         let token = UUID(); generation = token
         job = Task {
             let parsed = await loader.load(url)
@@ -95,8 +104,11 @@ private actor DocumentLoader {
             busy = false
             switch parsed {
             case .success(let doc):
-                document = doc; anchor = preserve ? doc.restoreAnchor(old, line: line) : doc.blocks.first?.id
-            case .failure(let failure): error = failure.localizedDescription
+                if remember, let previous, previous != url { history.append(previous) }
+                if previous != url { query = "" }
+                document = doc; openURL = url; revision = UUID()
+                anchor = preserve ? doc.restoreAnchor(old, line: line) : doc.blocks.first?.id
+            case .failure(let failure): error = url.lastPathComponent + " · " + failure.localizedDescription
             }
         }
     }
@@ -111,13 +123,13 @@ private actor DocumentLoader {
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled, url == openURL else { return }
             let now = stamp()
-            if now != previous, now != nil { reload() }
-            previous = now
+            if now != previous, now != nil, !busy { reload(); previous = now }
         }
     }
 }
 struct ReaderWindow: View {
-    @StateObject private var model = ReaderModel()
+    @StateObject private var model: ReaderModel
+    init(model:ReaderModel = ReaderModel()) { _model = StateObject(wrappedValue:model) }
     @AppStorage("pareo.paper") private var paper = Paper.system
     @AppStorage("pareo.font") private var font = 16.0
     @AppStorage("pareo.width") private var width = 1000.0
@@ -125,6 +137,7 @@ struct ReaderWindow: View {
     @State private var search = false
     @State private var matchIndex = 0
     @State private var matches: [String] = []
+    @State private var matchRevision: UUID?
     @State private var pinned: Block?
     @FocusState private var searching: Bool
     var body: some View {
@@ -214,14 +227,15 @@ struct ReaderWindow: View {
                 model.open(URL(fileURLWithPath: path))
             }
         }
-         .task(id: model.query + (model.openURL?.path ?? "")) {
-            let query = model.query, doc = model.document
-            if query.isEmpty { matches = []; return }
+         .task(id: model.query + model.revision.uuidString) {
+            let query = model.query, doc = model.document, revision=model.revision
+            matches = []; matchRevision=nil
+            if query.isEmpty { return }
             try? await Task.sleep(for: .milliseconds(120))
             if Task.isCancelled { return }
             let found = await Task.detached(priority: .userInitiated) { doc?.matches(query) ?? [] }.value
-            guard !Task.isCancelled else { return }
-            matches = found; matchIndex = -1; next(1)
+            guard !Task.isCancelled, revision == model.revision, query == model.query else { return }
+            matches = found; matchRevision=revision; matchIndex = -1; next(1)
         }
         .onChange(of:model.openURL) { _,_ in pinned=nil }
         .task(id: model.openURL) { if let url = model.openURL { await model.watch(url) } }
@@ -251,7 +265,7 @@ struct ReaderWindow: View {
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
     }
     private func next(_ step: Int) {
-        guard !matches.isEmpty else { return }
+        guard matchRevision == model.revision, !matches.isEmpty else { return }
         matchIndex = (matchIndex + step + matches.count) % matches.count
         model.anchor = matches[matchIndex]
     }
@@ -350,7 +364,7 @@ private struct LocalImage: View {
                         kCGImageSourceThumbnailMaxPixelSize:2048,
                         kCGImageSourceCreateThumbnailWithTransform:true] as CFDictionary) else { return nil }
                 let output=NSMutableData()
-                guard let writer=CGImageDestinationCreateWithData(output,UTType.png.identifier as CFString,1,nil) else{return nil}
+                guard let writer=CGImageDestinationCreateWithData(output as CFMutableData,UTType.png.identifier as CFString,1,nil) else{return nil}
                 CGImageDestinationAddImage(writer,thumb,nil)
                 return CGImageDestinationFinalize(writer) ? output as Data : nil
             }.value
@@ -358,21 +372,57 @@ private struct LocalImage: View {
         }
     }
 }
-struct DiagramResult: Sendable { let data: Data?; let diagnostics: [String]; let nodes: [FlowNode] }
+struct DiagramResult: Sendable, Codable {
+    let data: Data?
+    let diagnostics: [String]
+    let nodes: [FlowNode]
+    var pageWidth: Double? = nil
+    var pageHeight: Double? = nil
+}
 actor DiagramCache {
-    static let shared = DiagramCache()
+    static let shared = DiagramCache(directory:FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask).first?.appendingPathComponent("Pareo/Diagrams",isDirectory:true))
+    private let directory:URL?
+    init(directory:URL? = nil) { self.directory=directory }
     private var entries: [String: DiagramResult] = [:]
     private var order: [String] = []
     private var bytes = 0
     func render(_ source: String, dark: Bool, width: Int = 1000, automatic: Bool = true) -> DiagramResult {
-        let key = "\(dark):\(width):\(automatic):" + source
+        let key = "MermaidKit-2.13.0:layout-2:\(ProcessInfo.processInfo.operatingSystemVersionString):\(dark):\(width):\(automatic):" + source
         if let cached = entries[key] { return cached }
+        let name = SHA256.hash(data:Data(key.utf8)).map{String(format:"%02x",$0)}.joined()+".plist"
+        if let file=directory?.appendingPathComponent(name),
+           let values=try? file.resourceValues(forKeys:[.contentModificationDateKey,.fileSizeKey]),
+           let date=values.contentModificationDate, Date().timeIntervalSince(date)<7*86400,
+           let count=values.fileSize, count <= 5*1024*1024,
+           let bytes=try? Data(contentsOf:file),let value=try? PropertyListDecoder().decode(DiagramResult.self,from:bytes) {
+            insert(value,key:key);return value
+        }
         if Task.isCancelled { return .init(data: nil, diagnostics: [], nodes: []) }
         let review = Diagrams.review(source)
         let choice = Diagrams.layout(source,width:Double(width),automatic:automatic,measure:MermaidRenderer.textMeasurer)
         let pdf = review.structuralLoss ? nil : MermaidRenderer.pdfData(source:choice.source, theme: DiagramTheme(prefersDark: dark))
-        let result = DiagramResult(data:pdf, diagnostics:review.messages+choice.diagnostics, nodes:choice.nodes)
-        let cost = (pdf?.count ?? 0) + key.utf8.count
+        var result = DiagramResult(data:pdf, diagnostics:review.messages+choice.diagnostics, nodes:choice.nodes)
+        if let pdf,let provider=CGDataProvider(data:pdf as CFData),
+           let document=CGPDFDocument(provider),let page=document.page(at:1) {
+            let box=page.getBoxRect(.mediaBox)
+            result.pageWidth=Double(box.width);result.pageHeight=Double(box.height)
+        }
+        insert(result,key:key)
+        if pdf != nil,let directory,let encoded=try? PropertyListEncoder().encode(result),encoded.count<=4*1024*1024 {
+            do {
+                try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+                try encoded.write(to:directory.appendingPathComponent(name),options:.atomic)
+                pruneDisk(directory)
+            } catch { /* cache failure never blocks reading */ }
+        }
+        return result
+    }
+    func clear() {
+        entries.removeAll();order.removeAll();bytes=0
+        if let directory { try? FileManager.default.removeItem(at:directory) }
+    }
+    private func insert(_ result:DiagramResult,key:String) {
+        let cost = (result.data?.count ?? 0) + key.utf8.count
         if cost <= 4 * 1024 * 1024 {
             while bytes + cost > 32*1024*1024 || order.count >= 128 {
                 guard !order.isEmpty else { break }
@@ -380,7 +430,21 @@ actor DiagramCache {
             }
             entries[key] = result; order.append(key); bytes += cost
         }
-        return result
+    }
+    private func pruneDisk(_ directory:URL) {
+        guard let files=try? FileManager.default.contentsOfDirectory(at:directory,includingPropertiesForKeys:[.contentModificationDateKey,.fileSizeKey],options:[.skipsHiddenFiles]) else{return}
+        var inventory:[(URL,Date,Int)]=[]
+        for file in files where file.pathExtension == "plist" {
+            if let v=try? file.resourceValues(forKeys:[.contentModificationDateKey,.fileSizeKey]),
+               let d=v.contentModificationDate,let n=v.fileSize {
+                if Date().timeIntervalSince(d)>=7*86400 { try? FileManager.default.removeItem(at:file) }
+                else { inventory.append((file,d,n)) }
+            }
+        }
+        var total=inventory.reduce(0){$0+$1.2}
+        for file in inventory.sorted(by:{$0.1<$1.1}) where total>64*1024*1024 {
+            if (try? FileManager.default.removeItem(at:file.0)) != nil {total-=file.2}
+        }
     }
 }
 struct DiagramCard: View {
@@ -402,13 +466,20 @@ struct DiagramCard: View {
                 Button { scale = max(0.875,scale-0.25) } label: { Image(systemName: "minus.magnifyingglass") }
                 Button { scale = min(4,scale+0.25) } label: { Image(systemName: "plus.magnifyingglass") }
                 Button(automatic ? "自动布局" : "作者方向") { automatic.toggle() }
-                Button("源码") { showSource.toggle() }
+                Button("适宽") {
+                    if let w=result?.pageWidth,w>0 {scale=max(0.1,min(1,Double(widthBucket-30)/w))}
+                }
+                Button(showSource ? "图形" : "源码") { showSource.toggle() }
+                Menu {
+                    Button("复制源码") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(source,forType:.string) }
+                    Button("实际大小") { scale=1 }
+                } label: { Image(systemName:"ellipsis.circle") }
                 if let onPin { Button(action:onPin) { Image(systemName:"pin") }.help("固定图形") }
                 Button { expanded = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
             }.buttonStyle(.borderless)
             if let result {
                 if let data = result.data, !showSource {
-                    NativePDF(data: data, scale: scale).frame(height: 370)
+                    NativePDF(data: data, scale: scale, selectedLabel: result.nodes.first(where:{$0.id==selectedNode})?.label).frame(height:min(600,max(120,(result.pageHeight ?? 350)*scale+16)))
                 } else { ScrollView(.horizontal) { Text(source).font(.system(.body, design: .monospaced)).textSelection(.enabled) } }
                 if !result.nodes.isEmpty {
                     HStack {
@@ -445,6 +516,7 @@ struct DiagramCard: View {
 struct NativePDF: NSViewRepresentable {
     let data: Data
     let scale: Double
+    var selectedLabel: String? = nil
     func makeNSView(context: Context) -> PDFView {
         let view = PDFView(); view.displayMode = .singlePageContinuous; view.displaysPageBreaks = false
         view.autoScales = false; view.backgroundColor = .clear
@@ -454,11 +526,18 @@ struct NativePDF: NSViewRepresentable {
         if context.coordinator.data != data {
             view.document = PDFDocument(data: data); context.coordinator.data = data
         }
-        view.minScaleFactor = 0.875; view.maxScaleFactor = 4
+        view.minScaleFactor = 0.1; view.maxScaleFactor = 4
         if abs(view.scaleFactor - CGFloat(scale)) > 0.001 { view.scaleFactor = CGFloat(scale) }
+        if context.coordinator.selectedLabel != selectedLabel {
+            context.coordinator.selectedLabel=selectedLabel
+            if let label=selectedLabel,let found=view.document?.findString(label,withOptions:.literal).first {
+                view.setCurrentSelection(found,animate:true)
+                view.go(to:found)
+            } else { view.clearSelection() }
+        }
     }
     func makeCoordinator() -> Coordinator { Coordinator() }
-    final class Coordinator { var data: Data? }
+    final class Coordinator { var data: Data?; var selectedLabel:String? }
 }
 #else
 import Foundation

@@ -32,7 +32,7 @@ public enum Diagrams {
     }
 }
 
-public struct FlowNode: Identifiable, Hashable, Sendable {
+public struct FlowNode: Identifiable, Hashable, Sendable, Codable {
     public let id: String
     public let label: String
     public let incoming: [String]

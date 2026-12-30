@@ -8,12 +8,14 @@ def pct(values, fraction):
 def benchmark(bin_path, repeat=7):
     with tempfile.TemporaryDirectory() as directory:
         root=Path(directory)
+        mixed="# 中文技术文档\n\n"+"数据写入延迟与资源管理 mixed emoji 🧠"*260+"\n\n"
         examples={
             "short.md":"# Technical reader\n\n**Status** and 中文.\n\n| Name | Value |\n|---|---|\n| A | 10 |",
             "24-diagrams.md":"\n\n".join(f"## Figure {i}\n\n```mermaid\nflowchart TD\nA[Source {i}] --> B[Middle]\nC[Other] --> D[End]\nB --> D\n```" for i in range(24)),
             "434-edges.md":"```mermaid\nflowchart TD\n"+"\n".join(f"N{i} --> N{i+1}" for i in range(434))+"\n```",
             "large.md":("# Storage\n\n"+"0123456789"*1000+"\n\n")*1047,
             "large.txt":"x"*(10*1024*1024),
+            "large-cn.md":mixed*(10*1024*1024//len(mixed.encode())),
         }
         results=[]
         for name,body in examples.items():
