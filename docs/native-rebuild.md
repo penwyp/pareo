@@ -60,3 +60,12 @@ CLI 增加显式 `--graphics`：macOS 且检测到 Kitty/Ghostty 图形能力时
 ### 候选最新提交前回归
 
 Swift 6.2.3、Linux x86_64：30 个测试函数、**523 个具体用例全部通过**（追加 30 种 MermaidKit v2.13.0 的上游 MIT 合成图形，解析及终端保留源语义测试；尚不能宣称所有 30 种图的真实 Mac 矢量输出均通过）。计算层 665 行、28 行未覆盖，**95.79% 行覆盖率**、89.25% 区域覆盖率、88.02% 函数执行率。另将真实 CLI smoke 的 instrumented profile 与单测合并，计算层+Linux CLI 自有 729 行、49 行未覆盖，**93.28% 行覆盖率**。此口径仍不含 macOS 特有 UI 和 Kitty 路径；全产品需要 CI 原生覆盖率确认。最新原生源码通过 Swift ARM macOS target 的语法解析。
+
+
+### 2026-12-30 原生门槛与交互回归
+
+提交 24deac0 的 [Intel macOS 15/Xcode CI](https://github.com/penwyp/pareo/actions/runs/52675100325/job/163015404189)：Native App/core tests、30 种图形目录的 PDF 或明确回退验收、CLI smoke、release App 构建均通过；自有核心行覆盖 95.80%，但全产品仅 **69.47%**（1798 行，549 行未覆盖），这是有效失败，不合入 master。Apple Silicon 未验证。该候选的 UI 离屏证据不能代替实机滚动帧时。
+
+下一轮把查找/定位/链接/固定图和图形缩放、适宽、源文切换等真实 UI 动作集中到可测状态对象，并增加挂载原生窗口后的状态截图、路径/热更新、图片失败与成功、PDF 几何命中、磁盘过期/容量、实际 CLI PTY 的用例。新版不缩减覆盖分母；追加逐行 coverage 输出便于定位。
+
+真实 Linux PTY 回归：旧 less 子进程经 Foundation Process + pipe 启动时，测试在 20 秒内无输出、被终止；改为 POSIX spawn 继承当前终端进程组，读取已立即 unlink 的私有临时 spool，真实 PTY 翻页、退出通过。523 个核心用例仍通过；合并 Linux CLI 的实际进程 profile，自有核心+CLI 行覆盖 95.54%（762 行，34 未覆盖）。Mac 的完整产品门槛需重新运行，不以这一口径替代。

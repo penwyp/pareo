@@ -11,7 +11,7 @@ import MermaidRender
 @main struct PareoApp: App {
     var body: some Scene {
         WindowGroup {
-            ReaderWindow()
+            ReaderWindow(initialURL: CommandLine.arguments.dropFirst().first.flatMap { $0.hasPrefix("-") ? nil : URL(fileURLWithPath:$0) })
                 .frame(minWidth: 560, minHeight: 420)
         }
         .defaultSize(width: 1120, height: 820)
@@ -84,13 +84,56 @@ private actor DocumentLoader {
     @Published var openURL: URL?
     @Published var query = ""
     @Published private(set) var revision = UUID()
+    @Published var showOutline = true
+    @Published var search = false
+    @Published private(set) var matches: [String] = []
+    @Published private(set) var pinned: Block?
+    private var matchRevision: UUID?
+    private var matchIndex = -1
     private var job: Task<Void, Never>?
     private var generation = UUID()
     private var history: [URL] = []
     private let loader = DocumentLoader()
-    func choose() {
+    func choose(using select: (() -> URL?)? = nil) {
+        if let select { if let url=select() { open(url) };return }
         let picker = NSOpenPanel(); picker.allowsMultipleSelection = false; picker.canChooseDirectories = false
         if picker.runModal() == .OK, let url = picker.url { open(url) }
+    }
+    func toggleOutline() { showOutline.toggle() }
+    func beginSearch() { search=true }
+    func endSearch() { search=false;query="";matches=[];matchRevision=nil }
+    func pin(_ block:Block?) { pinned=block }
+    func navigate(_ id:String) { if document?.blocks.contains(where:{$0.id==id})==true {anchor=id} }
+    func moveMatch(_ step:Int) {
+        guard matchRevision==revision,!matches.isEmpty else{return}
+        matchIndex=(matchIndex+step+matches.count)%matches.count
+        navigate(matches[matchIndex])
+    }
+    func refreshSearch(debounce:Bool=true) async {
+        let requested=query,doc=document,started=revision
+        matches=[];matchRevision=nil;matchIndex = -1
+        if requested.isEmpty{return}
+        if debounce {try? await Task.sleep(for:.milliseconds(120))}
+        if Task.isCancelled{return}
+        let found=await Task.detached(priority:.userInitiated){doc?.matches(requested) ?? []}.value
+        guard !Task.isCancelled,revision==started,query==requested else{return}
+        matches=found;matchRevision=started;moveMatch(1)
+    }
+    enum LinkDisposition:Equatable { case handled, external, rejected }
+    func follow(_ url:URL)->LinkDisposition {
+        if url.isFileURL {
+            var components=URLComponents(url:url,resolvingAgainstBaseURL:true)
+            let fragment=components?.fragment;components?.fragment=nil
+            guard let file=components?.url else{return .rejected}
+            if file.standardizedFileURL==openURL?.standardizedFileURL,let fragment {
+                guard let heading=document?.headings.first(where:{
+                    $0.text.lowercased().split(whereSeparator:{$0.isWhitespace}).joined(separator:"-")==fragment
+                }) else{return .rejected}
+                navigate(heading.id);return .handled
+            }
+            open(file);return .handled
+        }
+        return ["https","http"].contains(url.scheme?.lowercased() ?? "") ? .external : .rejected
     }
     func back() { if let url = history.popLast() { open(url, remember: false) } }
     func open(_ url: URL, remember: Bool = true, preserve: Bool = false) {
@@ -105,8 +148,9 @@ private actor DocumentLoader {
             switch parsed {
             case .success(let doc):
                 if remember, let previous, previous != url { history.append(previous) }
-                if previous != url { query = "" }
+                if previous != url { query = "";pin(nil) }
                 document = doc; openURL = url; revision = UUID()
+                matches=[];matchRevision=nil
                 anchor = preserve ? doc.restoreAnchor(old, line: line) : doc.blocks.first?.id
             case .failure(let failure): error = url.lastPathComponent + " · " + failure.localizedDescription
             }
@@ -129,25 +173,22 @@ private actor DocumentLoader {
 }
 struct ReaderWindow: View {
     @StateObject private var model: ReaderModel
-    init(model:ReaderModel = ReaderModel()) { _model = StateObject(wrappedValue:model) }
+    private let initialURL:URL?
+    init(model:ReaderModel = ReaderModel(),initialURL:URL?=nil) {
+        _model = StateObject(wrappedValue:model);self.initialURL=initialURL
+    }
     @AppStorage("pareo.paper") private var paper = Paper.system
     @AppStorage("pareo.font") private var font = 16.0
     @AppStorage("pareo.width") private var width = 1000.0
-    @State private var showOutline = true
-    @State private var search = false
-    @State private var matchIndex = 0
-    @State private var matches: [String] = []
-    @State private var matchRevision: UUID?
-    @State private var pinned: Block?
     @FocusState private var searching: Bool
     var body: some View {
         HStack(spacing: 0) {
-            if showOutline, let document = model.document, !document.headings.isEmpty {
+            if model.showOutline, let document = model.document, !document.headings.isEmpty {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
                         Text("目录").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.bottom, 5)
                         ForEach(document.headings) { heading in
-                            Button { model.anchor = heading.id } label: {
+                            Button { model.navigate(heading.id) } label: {
                                 Text(heading.text).font(.system(size: 12, weight: heading.level <= 2 ? .semibold : .regular))
                                     .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.leading, CGFloat(min(heading.level-1,5))*8).padding(.vertical,6)
@@ -158,20 +199,20 @@ struct ReaderWindow: View {
                 Divider()
             }
             VStack(spacing: 0) {
-                if search {
+                if model.search {
                     HStack {
                         Image(systemName: "magnifyingglass")
                         TextField("查找文档", text: $model.query).textFieldStyle(.roundedBorder).focused($searching)
-                            .onSubmit { next(1) }
-                        Button(action: { next(-1) }) { Image(systemName: "chevron.up") }.help("上一个")
-                        Button(action: { next(1) }) { Image(systemName: "chevron.down") }.help("下一个")
-                        Button("完成") { search = false; model.query = "" }
+                            .onSubmit { model.moveMatch(1) }
+                        Button(action: { model.moveMatch(-1) }) { Image(systemName: "chevron.up") }.help("上一个")
+                        Button(action: { model.moveMatch(1) }) { Image(systemName: "chevron.down") }.help("下一个")
+                        Button("完成") { model.endSearch() }
                     }.padding(12)
                     Divider()
                 }
                 if let doc = model.document {
                     GeometryReader { geometry in
-                        if let pinned {
+                        if let pinned=model.pinned {
                             if geometry.size.width >= 920 {
                                 HSplitView { readerPane(doc).frame(minWidth: 350); pinnedPane(pinned).frame(minWidth: 320) }
                             } else {
@@ -194,61 +235,38 @@ struct ReaderWindow: View {
             }.background(paper.background).foregroundStyle(paper.ink)
         }
         .environment(\.openURL, OpenURLAction { url in
-            if url.isFileURL {
-                if let fragment=url.fragment, url.deletingLastPathComponent() == model.openURL?.deletingLastPathComponent(),
-                   url.lastPathComponent == model.openURL?.lastPathComponent,
-                   let heading=model.document?.headings.first(where:{slug($0.text)==fragment}) {
-                    model.anchor=heading.id; return .handled
-                }
-                var clean=URLComponents(url:url,resolvingAgainstBaseURL:true); clean?.fragment=nil
-                if let file=clean?.url { model.open(file); return .handled }
-                return .discarded
+            switch model.follow(url) {
+            case .handled: .handled
+            case .external: .systemAction
+            case .rejected: .discarded
             }
-            return ["https","http"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
         })
         .preferredColorScheme(paper.scheme)
         .navigationTitle(model.openURL?.lastPathComponent ?? "Pareo")
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
-                Button { showOutline.toggle() } label: { Image(systemName: "sidebar.left") }
+                Button { model.toggleOutline() } label: { Image(systemName: "sidebar.left") }
                     .help("目录 ⌘J").keyboardShortcut("j")
                 Button { model.back() } label: { Image(systemName: "chevron.left") }.help("返回").keyboardShortcut("[")
             }
             ToolbarItemGroup(placement: .primaryAction) {
-                Button { search = true; searching = true } label: { Image(systemName: "magnifyingglass") }.keyboardShortcut("f")
+                Button { model.beginSearch(); searching = true } label: { Image(systemName: "magnifyingglass") }.keyboardShortcut("f")
                 Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }.keyboardShortcut("r")
                 Button { model.choose() } label: { Image(systemName: "folder") }.help("打开文档")
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .pareoOpen)) { _ in model.choose() }
         .onOpenURL { model.open($0) }
-        .onAppear {
-            if model.openURL == nil, let path = CommandLine.arguments.dropFirst().first, !path.hasPrefix("-") {
-                model.open(URL(fileURLWithPath: path))
-            }
-        }
-         .task(id: model.query + model.revision.uuidString) {
-            let query = model.query, doc = model.document, revision=model.revision
-            matches = []; matchRevision=nil
-            if query.isEmpty { return }
-            try? await Task.sleep(for: .milliseconds(120))
-            if Task.isCancelled { return }
-            let found = await Task.detached(priority: .userInitiated) { doc?.matches(query) ?? [] }.value
-            guard !Task.isCancelled, revision == model.revision, query == model.query else { return }
-            matches = found; matchRevision=revision; matchIndex = -1; next(1)
-        }
-        .onChange(of:model.openURL) { _,_ in pinned=nil }
-        .task(id: model.openURL) { if let url = model.openURL { await model.watch(url) } }
-    }
-    private func slug(_ heading:String) -> String {
-        heading.lowercased().split(whereSeparator:{ $0.isWhitespace }).joined(separator:"-")
+        .onAppear { if model.openURL==nil,let initialURL {model.open(initialURL)} }
+        .task(id:model.query+model.revision.uuidString){await model.refreshSearch()}
+        .task(id:model.openURL){if let url=model.openURL {await model.watch(url)}}
     }
     private func readerPane(_ doc: ReadingDocument) -> some View {
         GeometryReader { geometry in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     ForEach(doc.blocks) { block in
-                        BlockView(block: block, document: doc, size: font, paper: paper, onPin: { pinned = block })
+                        BlockView(block: block, document: doc, size: font, paper: paper, onPin: { model.pin(block) })
                             .frame(maxWidth: .infinity, alignment: .leading).id(block.id)
                     }
                 }.scrollTargetLayout()
@@ -259,15 +277,10 @@ struct ReaderWindow: View {
     }
     private func pinnedPane(_ block: Block) -> some View {
         VStack(alignment:.leading,spacing:8) {
-            HStack { Label("固定图形",systemImage:"pin.fill"); Spacer(); Button("取消固定") { pinned = nil } }
+            HStack { Label("固定图形",systemImage:"pin.fill"); Spacer(); Button("取消固定") { model.pin(nil) } }
                 .font(.caption).padding(.horizontal,12)
             ScrollView { DiagramCard(source:block.text).padding(10) }
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
-    }
-    private func next(_ step: Int) {
-        guard matchRevision == model.revision, !matches.isEmpty else { return }
-        matchIndex = (matchIndex + step + matches.count) % matches.count
-        model.anchor = matches[matchIndex]
     }
 }
 struct BlockView: View {
@@ -338,7 +351,7 @@ struct BlockView: View {
             if run.style.contains(.italic) { text.font = .system(size: size).italic() }
             if run.style.contains(.code) { text.font = .system(size: size-1, design: .monospaced) }
             if run.style.contains(.strike) { text.strikethroughStyle = .single }
-            if let path = run.link, let url = URL(string: path, relativeTo: document.url?.deletingLastPathComponent()),
+            if let path = run.link, let url = URL(string: path, relativeTo: path.hasPrefix("#") ? document.url : document.url?.deletingLastPathComponent()),
                ["https","http","file"].contains(url.scheme?.lowercased() ?? "") { text.link = url.absoluteURL }
             total += text
         }
@@ -346,7 +359,7 @@ struct BlockView: View {
     }
 }
 
-private struct LocalImage: View {
+struct LocalImage: View {
     let url: URL?
     let alt: String
     @State private var image: NSImage?
@@ -355,21 +368,25 @@ private struct LocalImage: View {
             if let image { Image(nsImage:image).resizable().scaledToFit().frame(maxHeight:800).accessibilityLabel(alt) }
             else { Label(alt+" · 图像不可用",systemImage:"photo").foregroundStyle(.secondary) }
         }.task(id:url) {
-            guard let url else { return }
-            let data = await Task.detached(priority:.utility) { () -> Data? in
-                guard let n=try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize, n <= 32*1024*1024,
-                      let source=CGImageSourceCreateWithURL(url as CFURL,nil),
-                      let thumb=CGImageSourceCreateThumbnailAtIndex(source,0,[
-                        kCGImageSourceCreateThumbnailFromImageAlways:true,
-                        kCGImageSourceThumbnailMaxPixelSize:2048,
-                        kCGImageSourceCreateThumbnailWithTransform:true] as CFDictionary) else { return nil }
-                let output=NSMutableData()
-                guard let writer=CGImageDestinationCreateWithData(output as CFMutableData,UTType.png.identifier as CFString,1,nil) else{return nil}
-                CGImageDestinationAddImage(writer,thumb,nil)
-                return CGImageDestinationFinalize(writer) ? output as Data : nil
-            }.value
-            if !Task.isCancelled { image=data.flatMap{NSImage(data:$0)} }
+            image=await Self.thumbnail(url)
         }
+    }
+    @MainActor static func thumbnail(_ url:URL?) async -> NSImage? {
+        guard let url else{return nil}
+        let data=await Task.detached(priority:.utility){()->Data? in
+            guard let n=try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize,n<=32*1024*1024,
+                  let source=CGImageSourceCreateWithURL(url as CFURL,nil),
+                  let thumb=CGImageSourceCreateThumbnailAtIndex(source,0,[
+                    kCGImageSourceCreateThumbnailFromImageAlways:true,
+                    kCGImageSourceThumbnailMaxPixelSize:2048,
+                    kCGImageSourceCreateThumbnailWithTransform:true] as CFDictionary) else{return nil}
+            let output=NSMutableData()
+            guard let writer=CGImageDestinationCreateWithData(output as CFMutableData,UTType.png.identifier as CFString,1,nil) else{return nil}
+            CGImageDestinationAddImage(writer,thumb,nil)
+            return CGImageDestinationFinalize(writer) ? output as Data:nil
+        }.value
+        if Task.isCancelled{return nil}
+        return data.flatMap{NSImage(data:$0)}
     }
 }
 struct DiagramResult: Sendable, Codable {
@@ -450,72 +467,97 @@ actor DiagramCache {
         }
     }
 }
+@MainActor final class DiagramPresentation: ObservableObject {
+    @Published var automatic=true
+    @Published var widthBucket=1000
+    @Published var selectedNode:String?
+    @Published var result:DiagramResult?
+    @Published var showSource=false
+    @Published var expanded=false
+    @Published var scale=1.0
+    private let cache:DiagramCache
+    init(cache:DiagramCache=DiagramCache.shared) { self.cache=cache }
+    func zoom(_ delta:Double) {scale=max(0.875,min(4,scale+delta))}
+    func fit() {if let w=result?.pageWidth,w>0 {scale=max(0.1,min(1,Double(widthBucket-30)/w))}}
+    func actualSize() {scale=1}
+    func toggleAutomatic() {automatic.toggle();selectedNode=nil}
+    func toggleSource() {showSource.toggle()}
+    func resize(_ width:Int) {widthBucket=max(256,width/128*128)}
+    func select(_ id:String?) {selectedNode=id}
+    func setExpanded(_ value:Bool) {expanded=value}
+    func copy(_ source:String,to board:NSPasteboard = .general) {
+        board.clearContents();board.setString(source,forType:.string)
+    }
+    func load(_ source:String,dark:Bool) async {
+        let width=widthBucket,mode=automatic
+        let value=await cache.render(source,dark:dark,width:width,automatic:mode)
+        if !Task.isCancelled,width==widthBucket,mode==automatic {result=value}
+    }
+    var selected:FlowNode? {result?.nodes.first(where:{$0.id==selectedNode})}
+}
 struct DiagramCard: View {
-    let source: String
-    var onPin: (() -> Void)? = nil
-    @State private var automatic = true
-    @State private var widthBucket = 1000
-    @State private var selectedNode: String? = nil
+    let source:String
+    var onPin:(()->Void)?
+    @StateObject private var state:DiagramPresentation
     @Environment(\.colorScheme) private var scheme
-    @State private var result: DiagramResult?
-    @State private var showSource = false
-    @State private var expanded = false
-    @State private var scale = 1.0
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    init(source:String,onPin:(()->Void)?=nil,state:DiagramPresentation=DiagramPresentation()) {
+        self.source=source;self.onPin=onPin;_state=StateObject(wrappedValue:state)
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:8) {
             HStack {
-                Label("Mermaid", systemImage: "point.3.connected.trianglepath.dotted").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Label("Mermaid",systemImage:"point.3.connected.trianglepath.dotted").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 Spacer()
-                Button { scale = max(0.875,scale-0.25) } label: { Image(systemName: "minus.magnifyingglass") }
-                Button { scale = min(4,scale+0.25) } label: { Image(systemName: "plus.magnifyingglass") }
-                Button(automatic ? "自动布局" : "作者方向") { automatic.toggle() }
-                Button("适宽") {
-                    if let w=result?.pageWidth,w>0 {scale=max(0.1,min(1,Double(widthBucket-30)/w))}
-                }
-                Button(showSource ? "图形" : "源码") { showSource.toggle() }
+                Button {state.zoom(-0.25)} label:{Image(systemName:"minus.magnifyingglass")}
+                Button {state.zoom(0.25)} label:{Image(systemName:"plus.magnifyingglass")}
+                Button(state.automatic ? "自动布局":"作者方向"){state.toggleAutomatic()}
+                Button("适宽"){state.fit()}
+                Button(state.showSource ? "图形":"源码"){state.toggleSource()}
                 Menu {
-                    Button("复制源码") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(source,forType:.string) }
-                    Button("实际大小") { scale=1 }
-                } label: { Image(systemName:"ellipsis.circle") }
-                if let onPin { Button(action:onPin) { Image(systemName:"pin") }.help("固定图形") }
-                Button { expanded = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                    Button("复制源码"){state.copy(source)}
+                    Button("实际大小"){state.actualSize()}
+                } label:{Image(systemName:"ellipsis.circle")}
+                if let onPin {Button(action:onPin){Image(systemName:"pin")}.help("固定图形")}
+                Button {state.setExpanded(true)} label:{Image(systemName:"arrow.up.left.and.arrow.down.right")}
             }.buttonStyle(.borderless)
-            if let result {
-                if let data = result.data, !showSource {
-                    NativePDF(data:data,scale:scale,selectedLabel:result.nodes.first(where:{$0.id==selectedNode})?.label,
+            if let result=state.result {
+                if let data=result.data,!state.showSource {
+                    NativePDF(data:data,scale:state.scale,selectedLabel:state.selected?.label,
                               nodes:result.nodes,geometryWidth:result.geometryWidth,geometryHeight:result.geometryHeight,
-                              onNode:{ selectedNode=$0 }).frame(height:min(600,max(120,(result.pageHeight ?? 350)*scale+16)))
-                } else { ScrollView(.horizontal) { Text(source).font(.system(.body, design: .monospaced)).textSelection(.enabled) } }
+                              onNode:{state.select($0)}).frame(height:min(600,max(120,(result.pageHeight ?? 350)*state.scale+16)))
+                } else {ScrollView(.horizontal){Text(source).font(.system(.body,design:.monospaced)).textSelection(.enabled)}}
                 if !result.nodes.isEmpty {
                     HStack {
-                        Picker("追踪节点", selection:$selectedNode) {
+                        Picker("追踪节点",selection:$state.selectedNode){
                             Text("未选").tag(String?.none)
-                            ForEach(result.nodes) { n in Text(n.label).tag(Optional(n.id)) }
+                            ForEach(result.nodes){n in Text(n.label).tag(Optional(n.id))}
                         }.frame(maxWidth:220)
-                        if let node = result.nodes.first(where:{$0.id == selectedNode}) {
+                        if let node=state.selected {
                             Text("上游："+node.incoming.joined(separator:", ")+"  ·  下游："+node.outgoing.joined(separator:", "))
                                 .font(.caption).textSelection(.enabled)
                         }
                     }
                 }
                 if !result.diagnostics.isEmpty {
-                    Text(result.diagnostics.joined(separator: "\n")).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text(result.diagnostics.joined(separator:"\n")).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
-            } else { ProgressView().frame(maxWidth: .infinity, minHeight: 100) }
-        }.padding(12).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
-        .onGeometryChange(for:Int.self,of:{ max(256,Int($0.size.width)/128*128) },action:{ widthBucket = $0 })
-        .task(id: "\(scheme == .dark):\(widthBucket):\(automatic):" + source) {
-            let value = await DiagramCache.shared.render(source, dark:scheme == .dark,width:widthBucket,automatic:automatic)
-            if !Task.isCancelled { result = value }
-        }
-        .sheet(isPresented: $expanded) {
-            VStack {
-                HStack { Spacer(); Button("关闭") { expanded = false }.keyboardShortcut(.cancelAction) }
-                if let data = result?.data {
-                    NativePDF(data: data, scale: scale).frame(minWidth: 650, minHeight: 480)
-                } else { ScrollView { Text(source).textSelection(.enabled) } }
-            }.padding(16).frame(minWidth: 700, minHeight: 560)
-        }
+            } else {ProgressView().frame(maxWidth:.infinity,minHeight:100)}
+        }.padding(12).background(Color.primary.opacity(0.045),in:RoundedRectangle(cornerRadius:9))
+        .onGeometryChange(for:Int.self,of:{Int($0.size.width)},action:{state.resize($0)})
+        .task(id:"\(scheme == .dark):\(state.widthBucket):\(state.automatic):"+source){await state.load(source,dark:scheme == .dark)}
+        .sheet(isPresented:$state.expanded){DiagramDetail(source:source,state:state)}
+    }
+}
+struct DiagramDetail:View {
+    let source:String
+    @ObservedObject var state:DiagramPresentation
+    var body:some View {
+        VStack {
+            HStack {Spacer();Button("关闭"){state.setExpanded(false)}.keyboardShortcut(.cancelAction)}
+            if let data=state.result?.data {
+                NativePDF(data:data,scale:state.scale,selectedLabel:state.selected?.label).frame(minWidth:650,minHeight:480)
+            } else {ScrollView{Text(source).textSelection(.enabled)}}
+        }.padding(16).frame(minWidth:700,minHeight:560)
     }
 }
 struct NativePDF: NSViewRepresentable {
@@ -554,19 +596,18 @@ struct NativePDF: NSViewRepresentable {
     var geometryWidth:Double?
     var geometryHeight:Double?
     var onNode:((String)->Void)?
+    func nodeID(at point:CGPoint,pageBounds bounds:CGRect)->String? {
+        guard let width=geometryWidth,let height=geometryHeight,width>0,height>0,bounds.width>0,bounds.height>0,
+              abs(Double(bounds.width/bounds.height)-width/height)<0.03 else{return nil}
+        let x=Double((point.x-bounds.minX)/bounds.width)*width
+        let y=Double((bounds.maxY-point.y)/bounds.height)*height
+        return nodes.first(where:{$0.frame?.contains(x:x,y:y)==true})?.id
+    }
     override func mouseDown(with event:NSEvent) {
         let point=convert(event.locationInWindow,from:nil)
         if event.clickCount==1,let page=page(for:point,nearest:false),
-           let width=geometryWidth,let height=geometryHeight,width>0,height>0 {
-            let bounds=page.bounds(for:.mediaBox)
-            if bounds.width>0,bounds.height>0,abs(Double(bounds.width/bounds.height)-width/height)<0.03 {
-                let p=convert(point,to:page)
-                let x=Double((p.x-bounds.minX)/bounds.width)*width
-                let y=Double((bounds.maxY-p.y)/bounds.height)*height
-                if let node=nodes.first(where:{$0.frame?.contains(x:x,y:y)==true}) {
-                    onNode?(node.id);return
-                }
-            }
+           let id=nodeID(at:convert(point,to:page),pageBounds:page.bounds(for:.mediaBox)) {
+            onNode?(id);return
         }
         super.mouseDown(with:event)
     }

@@ -13,6 +13,43 @@ func width() -> Int {
     if ioctl(STDOUT_FILENO, UInt(TIOCGWINSZ), &size) == 0, size.ws_col >= 20 { return Int(size.ws_col) }
     return 100
 }
+/// Spawn less in the calling terminal's process group. Foundation.Process can
+/// put its input-pipe child in a separate group where opening /dev/tty suspends
+/// it (e.g. a reader launched from a PTY). The unlinked private spool avoids
+/// leaving a copy of the document on disk after either normal exit or a signal.
+func page(_ output:String) throws {
+    var template=Array(URL(fileURLWithPath:NSTemporaryDirectory()).appendingPathComponent("pareo.XXXXXX").path.utf8CString)
+    let fd=template.withUnsafeMutableBufferPointer {mkstemp($0.baseAddress!)}
+    guard fd>=0 else {throw POSIXError(POSIXErrorCode(rawValue:errno) ?? .EIO)}
+    _=template.withUnsafeBufferPointer {unlink($0.baseAddress!)}
+    let file=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+    defer{try? file.close()}
+    try file.write(contentsOf:Data(output.utf8))
+    try file.seek(toOffset:0)
+    #if os(macOS)
+    var actions:posix_spawn_file_actions_t?=nil
+    #else
+    var actions=posix_spawn_file_actions_t()
+    #endif
+    var code=posix_spawn_file_actions_init(&actions)
+    guard code==0 else{throw POSIXError(POSIXErrorCode(rawValue:code) ?? .EIO)}
+    defer{posix_spawn_file_actions_destroy(&actions)}
+    code=posix_spawn_file_actions_adddup2(&actions,fd,STDIN_FILENO)
+    guard code==0 else{throw POSIXError(POSIXErrorCode(rawValue:code) ?? .EIO)}
+    if fd != STDIN_FILENO {posix_spawn_file_actions_addclose(&actions,fd)}
+    let argumentStrings:[String]=["/usr/bin/less","-R","-S","-F","-X"]
+    var args:[UnsafeMutablePointer<CChar>?]=argumentStrings.map{str in str.withCString{strdup($0)}}+[nil]
+    var env:[UnsafeMutablePointer<CChar>?]=ProcessInfo.processInfo.environment.map{pair in "\(pair.key)=\(pair.value)".withCString{strdup($0)}}+[nil]
+    defer{args.forEach{free($0)};env.forEach{free($0)}}
+    var pid:pid_t=0
+    code=posix_spawn(&pid,"/usr/bin/less",&actions,nil,&args,&env)
+    guard code==0 else{throw POSIXError(POSIXErrorCode(rawValue:code) ?? .EIO)}
+    var status:Int32=0
+    var result:pid_t
+    repeat{result=waitpid(pid,&status,0)}while result<0 && errno==EINTR
+    if result<0 {throw POSIXError(POSIXErrorCode(rawValue:errno) ?? .EIO)}
+    if status != 0 { throw TerminalOptions.ArgumentError.invalid("pager closed with status \(status)") }
+}
 func run() throws {
     let options = try TerminalOptions.parse(Array(CommandLine.arguments.dropFirst()))
     if options.help { print(TerminalOptions.usage); return }
@@ -70,17 +107,7 @@ func run() throws {
         }
     }
     if tty && !options.printOnly && nativeGraphics == nil && FileManager.default.isExecutableFile(atPath: "/usr/bin/less") {
-        let pipe = Pipe()
-        let pager = Process()
-        pager.executableURL = URL(fileURLWithPath: "/usr/bin/less")
-        pager.arguments = ["-R", "-S", "-F", "-X"]
-        pager.standardInput = pipe
-        try pager.run()
-        // Ignore SIGPIPE if the user exits before reading the whole stream.
-        signal(SIGPIPE, SIG_IGN)
-        try? pipe.fileHandleForWriting.write(contentsOf: Data(output.utf8))
-        try? pipe.fileHandleForWriting.close()
-        pager.waitUntilExit()
+        try page(output)
     } else { print(output) }
 }
 do { try run() } catch {
