@@ -1,4 +1,6 @@
-# Pareo Native · 0.3.0 rebuild candidate
+# Pareo Native · 0.3.0
+
+**2026-12-30 已合入 master：** `3d47ec7` 双架构原生构建、565 个具体用例及整个自有产品 92.62% 行覆盖率均已通过。下方保留早期候选失败与后续性能边界。
 
 基线：docs/product-overview.md (2026-12-30；0.2.0 历史证据)。本文件区分实际观察与尚未验证的目标，不将旧版 30,977 份文档成绩计入新版。
 
@@ -18,10 +20,10 @@ MermaidKit 的 30 图种是上游支持声明，不能当作 Pareo 的 30 图种
 ## 验收边界
 
 - 现已在 Linux Swift 6.2.3 对原生共享内核和 CLI 编译，参数化测试覆盖 Markdown、行宽、Unicode、表格、图片路径、二进制拒绝、锚点、图源回退及近 10 MiB Markdown / 10 MiB 纯文本。
-- 原生 App 代码已加入真实文件重载、主题离屏渲染和 PDF 生成测试，仍需 macOS CI 实跑。Linux 编译只执行 App 的不支持平台入口。
+- 原生 App 的文件重载、主题与窗口离屏渲染、原生 PDF/缓存已在 Intel 和 Apple Silicon macOS CI 执行通过。Linux 编译仅执行 App 的不支持平台入口。
 - CLI 支持文件、stdin、--print、--app、--width、--theme、--plain/--markdown、--no-color。旧 Glow 和 Web 模式不属于新版入口。当前 less 支持查找、横移、翻页；窗口变宽后的自动 Mermaid 重排、终端内直接转 App 尚未达到旧版交互。
 - 自动布局只针对有向无环、无子图、单汇点且能复原比较的简单流程图。没有达到入口 2pt 或结构/样式不可等价时显示缺口。尚未在完整真实语料和 macOS 字体上验证。
-- 节点追踪同时提供选择菜单、可证明尺寸映射的简单流程图画布点选及 PDF 文字高亮；复杂图或无法确认几何映射时保留菜单，不猜坐标。点击与高亮仍须原生交互验证。矢量缓存增加 32MiB 内存及 64MiB/7 天磁盘限额（macOS 原生测试待跑），设置可清理。搜索可定位块，不是跨全文多段选区。
+- 节点追踪同时提供选择菜单、可证明尺寸映射的简单流程图画布点选及 PDF 文字高亮；复杂图或无法确认几何映射时保留菜单，不猜坐标。点击与高亮仍须原生交互验证。矢量缓存增加 32MiB 内存及 64MiB/7 天磁盘限额（macOS 双架构测试已通过），设置可清理。搜索可定位块，不是跨全文多段选区。
 - 1 秒整篇、150ms App 冷首屏、50ms 文档切换、120Hz 帧时、真实兼容率均需明示测量窗口；禁止把先显示正文或命中缓存当全部图完成。脚本只测独立 CLI 进程和内部读取/解析、终端输出阶段，不能代替 App 帧时，更不代表全机语料。
 - 新版首发候选不替换原有 PenRead 安装或系统文件关联。
 
@@ -72,3 +74,23 @@ Swift 6.2.3、Linux x86_64：30 个测试函数、**523 个具体用例全部通
 
 
 第5轮 `14a3f62` 的 [双架构 CI](https://github.com/penwyp/pareo/actions/runs/52677760504) 均已完成 release App 构建，但新增图像测试的 `NSBitmapImageRep` 缺少 `isPlanar`，导致测试目标编译失败、覆盖率跳过。第6轮补齐非平面 RGBA 测试图像参数、使用明确类型与独立宏绑定，未改产品图像实现或覆盖范围；双架构待重新运行。逐行覆盖缺口也追加到 CI 日志，便于下一轮精准补足。
+
+
+### 第6轮实际验收及 master 合并
+
+2026-12-30 12:44（北京时间）将 `3d47ec7b623138a68c495bb05cfe8977da176744f3f537883ba67f70af306cc6` fast-forward 至 master，远端回读一致。master 的 [CI #7](https://github.com/penwyp/pareo/actions/runs/52681267373) 两个 runner 全绿，均使用 Apple Swift 6.2.4 / Xcode 26.3：
+
+| 口径 | Intel | Apple Silicon |
+|---|---:|---:|
+| 独立用例 + 参数化具体用例 | 565/565 | 565/565 |
+| 自有全部 Swift 行覆盖 | 92.62% | 92.62% |
+| PareoCore | 95.80% | 95.80% |
+| PareoApp | 90.99% | 90.99% |
+| PareoCLI | 88.28% | 88.28% |
+| CLI smoke、release App/CLI | 通过 | 通过 |
+
+39 个测试函数，21 个参数化函数合计 547 个具体参数组，18 个独立用例。全产品 1816 行 / 134 行未执行，合并真实 CLI 进程与原生单测覆盖数据；第三方依赖不计分母。完整报告见 [Intel job](https://github.com/penwyp/pareo/actions/runs/52681267373/job/163035668270) 与 [ARM job](https://github.com/penwyp/pareo/actions/runs/52681267373/job/163035668642)，产物名分别是 pareo-macos-15-intel、pareo-macos-15。30 类上游图源逐一检验 PDF 或明确的结构诊断回退，并非承诺任意 Mermaid 全量兼容。在该 CI 的 native-render 产物可查窗口及主题的离屏截图，不能代替硬件交互或完整像素级审查。
+
+### 原生 release 性能基准的复测口径
+
+`PAREO_PERF_DIR="$PWD/native-performance" swift test -c release --filter NativePerformance`，在 macOS 运行。仅使用合成文档和临时独立缓存。输出 report.json 与 P50/P95/max，包含模型打开及切换、真实 ReaderWindow 离屏布局与取样位图、普通/近10MiB Markdown/10MiB 文本、普通图新缓存/PDF、内存与磁盘热缓存、24 张独立普通图完整 PDF。首次样本与后续样本分别保留；这不是独立 App 进程冷启动、不是实机屏幕呈现延迟，也不测滚动 120Hz compositor。CI 共享 VM 的结果不当作 M3 Max 性能承诺。目标与实测数值按实际报告比较，不将诊断回退当成成功生成图形。此新增基准运行结果待 CI，默认测试不会把跳过的基准计入具体通过用例。
