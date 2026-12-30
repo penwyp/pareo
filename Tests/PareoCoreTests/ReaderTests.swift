@@ -336,3 +336,20 @@ struct TerminalFastPathTests {
         #expect(rendered.replacingOccurrences(of:"\n",with:"")==source)
     }
 }
+
+extension DirectMarkdownTests {
+    @Test func lateDeepQuoteFallsBackAtomically() throws {
+        let prefix=String(repeating:"Ordinary **bold** paragraph with 中文 and `code`.\n\n",count:7000)
+        let deep=String(repeating:"> ",count:66)+"Deep quote preserves the content.\n\n"
+        let source=prefix+deep+"# After deep block\n\nTail."
+        try #require(source.utf8.count>=256*1024)
+        #expect(Reader.markdownBlocks(source,direct:true)==nil)
+        let reference=try #require(Reader.markdownBlocks(source,direct:false))
+        let result=Reader.parse(source)
+        #expect(result.blocks==reference)
+        #expect(result.headings.last?.text=="After deep block")
+        #expect(result.blocks.last?.text=="Tail.")
+        #expect(result.blocks.last?.line==14005)
+        #expect(Set(result.blocks.map(\.id)).count==result.blocks.count)
+    }
+}

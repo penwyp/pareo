@@ -301,10 +301,10 @@ struct BlockView: View {
                     .textSelection(.enabled).padding(14)
             }.frame(maxWidth: .infinity, alignment: .leading).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
         case .quote:
-            HStack(alignment: .top, spacing: 12) {
-                Rectangle().fill(Color.accentColor.opacity(0.65)).frame(width: 3)
-                Text(attributed(block.runs)).font(.system(size: size)).textSelection(.enabled)
-            }
+            Text(attributed(block.runs)).font(.system(size: size)).lineSpacing(5)
+                .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
+                .padding(.leading,12)
+                .overlay(alignment:.leading) { Rectangle().fill(Color.accentColor.opacity(0.65)).frame(width:3) }
         case .list,.prose:
             Text(attributed(block.runs)).font(.system(size: size)).lineSpacing(5)
                 .padding(.leading, block.kind == .list ? CGFloat(min(8,block.level))*18 : 0).textSelection(.enabled)
@@ -365,7 +365,11 @@ struct LocalImage: View {
     @State private var image: NSImage?
     var body: some View {
         Group {
-            if let image { Image(nsImage:image).resizable().scaledToFit().frame(maxHeight:800).accessibilityLabel(alt) }
+            if let image {
+                Image(nsImage:image).resizable().scaledToFit()
+                    .frame(maxWidth:min(1600,max(1,image.size.width)),maxHeight:800)
+                    .frame(maxWidth:.infinity,alignment:.leading).accessibilityLabel(alt)
+            }
             else { Label(alt+" · 图像不可用",systemImage:"photo").foregroundStyle(.secondary) }
         }.task(id:url) {
             image=await Self.thumbnail(url)
@@ -577,6 +581,9 @@ struct NativePDF: NSViewRepresentable {
         view.nodes=nodes;view.geometryWidth=geometryWidth;view.geometryHeight=geometryHeight;view.onNode=onNode
         if context.coordinator.data != data {
             view.document = PDFDocument(data: data); context.coordinator.data = data
+            view.layoutDocumentView()
+            view.needsLayout=true;view.needsDisplay=true
+            view.documentView?.needsDisplay=true
         }
         view.minScaleFactor = 0.1; view.maxScaleFactor = 4
         if abs(view.scaleFactor - CGFloat(scale)) > 0.001 { view.scaleFactor = CGFloat(scale) }

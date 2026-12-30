@@ -30,7 +30,7 @@ struct NativeTests {
         let x = 1
         ```
         """)
-        let host = NSHostingView(rootView: VStack {
+        let host = NSHostingView(rootView: VStack(alignment:.leading,spacing:18) {
             ForEach(doc.blocks) { BlockView(block:$0,document:doc,size:16,paper:paper) }
         }.frame(width:700).background(paper.background).foregroundStyle(paper.ink))
         host.frame = CGRect(x:0,y:0,width:700,height:800)
@@ -204,8 +204,8 @@ struct NativeTests {
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
         defer {try? FileManager.default.removeItem(at:root)}
         let image=root.appendingPathComponent("thumbnail.png")
-        let rep=try #require(NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:8,pixelsHigh:8,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:NSColorSpaceName.deviceRGB,bytesPerRow:0,bitsPerPixel:0))
-        for x in 0..<8 {for y in 0..<8 {rep.setColor(NSColor.systemBlue,atX:x,y:y)}}
+        let rep=try #require(NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:160,pixelsHigh:96,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:NSColorSpaceName.deviceRGB,bytesPerRow:0,bitsPerPixel:0))
+        for x in 0..<160 {for y in 0..<96 {rep.setColor(x<80 ? NSColor.systemBlue:NSColor.systemTeal,atX:x,y:y)}}
         let png=try #require(rep.representation(using:NSBitmapImageRep.FileType.png,properties:[:]))
         try png.write(to:image)
         #expect(await LocalImage.thumbnail(image) != nil)
@@ -279,6 +279,45 @@ struct NativeTests {
         await cache.clear()
         #expect(!FileManager.default.fileExists(atPath:dir.path))
     }
+    @Test func compactQuote() throws {
+        _=NSApplication.shared
+        let doc=Reader.parse("> A single short quote.")
+        let block=try #require(doc.blocks.first)
+        let host=NSHostingView(rootView:BlockView(block:block,document:doc,size:16,paper:.white).frame(width:700,alignment:.leading))
+        let size=host.fittingSize
+        #expect(size.height>0 && size.height<100)
+    }
+    // Reading a PDF page count or receiving a nonempty PDF is insufficient:
+    // draw the actual native vector onto a white bitmap and assert visible
+    // color variation. These images are not screenshots of a physical display.
+    private func paintedPDF(_ bytes:Data,name:String) throws {
+        let provider=try #require(CGDataProvider(data:bytes as CFData))
+        let document=try #require(CGPDFDocument(provider))
+        let page=try #require(document.page(at:1))
+        let side=384
+        let context=try #require(CGContext(data:nil,width:side,height:side,bitsPerComponent:8,bytesPerRow:side*4,
+                                          space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
+        let bounds=CGRect(x:0,y:0,width:CGFloat(side),height:CGFloat(side))
+        context.setFillColor(NSColor.white.cgColor);context.fill(bounds)
+        context.saveGState()
+        context.concatenate(page.getDrawingTransform(.mediaBox,rect:bounds.insetBy(dx:12,dy:12),rotate:0,preserveAspectRatio:true))
+        context.drawPDFPage(page)
+        context.restoreGState()
+        let raw=try #require(context.data).assumingMemoryBound(to:UInt8.self)
+        var colors=Set<UInt32>()
+        for i in 0..<(side*side) {
+            let index=i*4
+            let color=UInt32(raw[index]/16)<<8 | UInt32(raw[index+1]/16)<<4 | UInt32(raw[index+2]/16)
+            colors.insert(color)
+        }
+        #expect(colors.count>2)
+        if let out=ProcessInfo.processInfo.environment["PAREO_RENDER_DIR"],let image=context.makeImage(),
+           let png=NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:]) {
+            let dir=URL(fileURLWithPath:out)
+            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+            try png.write(to:dir.appendingPathComponent(name+".png"))
+        }
+    }
     private func snapshot<V:View>(_ view:V,width:CGFloat,height:CGFloat,name:String) async throws {
         _=NSApplication.shared
         let window=NSWindow(contentRect:CGRect(x:0,y:0,width:width,height:height),styleMask:[.titled,.resizable],backing:.buffered,defer:false)
@@ -316,6 +355,7 @@ struct NativeTests {
             let data=try #require(result.data)
             let pdf=try #require(PDFDocument(data:data))
             #expect(pdf.pageCount==1)
+            try paintedPDF(data,name:"vector-"+name)
         }
     }
     @Test(arguments: [false,true])
@@ -329,6 +369,7 @@ struct NativeTests {
         let pdf = try #require(PDFDocument(data:bytes))
         #expect(pdf.pageCount == 1)
         #expect((pdf.page(at:0)?.bounds(for:.mediaBox).width ?? 0) > 0)
+        try paintedPDF(bytes,name:dark ? "vector-dark":"vector-light")
         let warm = await cache.render(source,dark:dark)
         #expect(warm.data == bytes)
         let restarted=DiagramCache(directory:dir)
