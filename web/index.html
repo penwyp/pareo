@@ -1,0 +1,27 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:; frame-src file:; img-src data: file: penread-image:; style-src file: 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<link rel="stylesheet" href="./assets/reader.css"><title>PenRead</title></head>
+<body><div id="top">
+<button data-action="toc" title="章节目录" data-i="PanelLeft"></button>
+<button data-action="back" title="后退" data-i="ArrowLeft" hidden></button>
+<div id="brand">PenRead</div><span id="path"></span><span id="current"></span><div class="spacer"></div>
+<button data-action="open" data-i="FolderOpen" title="打开文件 ⌘O" hidden></button>
+<button data-action="search" data-i="Search" title="查找 ⌘F"></button>
+<button data-action="style" data-i="SlidersHorizontal" title="阅读设置"></button>
+<div id="progress"></div></div>
+<div id="finder" class="popover" hidden><input type="search" placeholder="搜索正文和图中标签" aria-label="查找"><small></small><button data-action="prev" data-i="ChevronUp" title="上一个"></button><button data-action="next" data-i="ChevronDown" title="下一个"></button><button data-action="close" data-i="X" title="关闭"></button></div>
+<div id="prefs" class="popover" hidden>
+<strong>阅读设置</strong>
+<label>页面<select id="skin"><option value="auto">跟随系统</option><option value="light">素白</option><option value="paper">暖纸</option><option value="dark">夜读</option></select></label>
+<label>图形<select id="palette"><option value="auto">跟随页面</option><option value="jade">青瓷</option><option value="ink">墨色</option><option value="blue">蓝图</option><option value="original">Mermaid 原色</option></select></label>
+<label>排版<select id="layout"><option value="read">自动阅读</option><option value="original">作者方向</option></select></label>
+<label>正文<select id="measure"><option value="760px">标准</option><option value="980px">宽屏</option><option value="100%">全宽</option></select></label>
+<label>字号<span class="row"><button data-action="smaller" data-i="Minus" title="缩小正文"></button><output></output><button data-action="larger" data-i="Plus" title="放大正文"></button></span></label>
+</div>
+<div id="workspace">
+<nav hidden><b>文档目录</b><div id="outline"></div></nav>
+<main tabindex="-1"><article></article></main>
+<div id="divider" hidden></div><aside hidden></aside>
+</div><div id="notice" role="status" hidden></div>
+<script id="payload" type="application/json">null</script><script src="./assets/ui.js"></script></body></html>

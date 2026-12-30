@@ -32,3 +32,10 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# PenRead
+node_modules/
+dist/
+build/
+.DS_Store
+.evidence/
