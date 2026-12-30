@@ -308,6 +308,7 @@ struct NativeTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let cache = DiagramCache()
         let card = DiagramPresentation(cache: cache), pinned = DiagramPresentation(cache: cache)
+        let explicit = DiagramPresentation(cache: cache, automatic: false)
         let source = "flowchart TD\nA[hello [1]] --> B"
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 480),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -316,6 +317,7 @@ struct NativeTests {
         window.contentView = NSHostingView(rootView: HStack {
             DiagramCard(source: source, state: card)
             DiagramCard(source: source, state: pinned, fill: true)
+            DiagramCard(source: source, state: explicit, options: DiagramOptions(layout: .author))
         }.defaultAppStorage(defaults))
         window.orderFrontRegardless()
         for mode in [DiagramLayoutMode.auto, .author, .auto] {
@@ -330,6 +332,12 @@ struct NativeTests {
                 #expect(state.result?.repaired == automatic)
                 if automatic { state.select("A") }
             }
+            for _ in 0..<100 {
+                if explicit.requested?.automatic == false && explicit.result?.repaired == false { break }
+                try await Task.sleep(for: .milliseconds(15))
+            }
+            #expect(!explicit.automatic && explicit.requested?.automatic == false)
+            #expect(explicit.result?.repaired == false)
         }
         let key = try #require(card.requested)
         let fresh = DiagramPresentation(cache: cache)

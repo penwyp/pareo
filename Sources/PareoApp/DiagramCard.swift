@@ -46,6 +46,11 @@ extension View {
 private struct StandaloneDiagram<Content: View>: View {
     private var defaults = LegacyDiagramDefaults()
     @ViewBuilder let content: (DiagramOptions) -> Content
+
+    fileprivate init(@ViewBuilder content: @escaping (DiagramOptions) -> Content) {
+        self.content = content
+    }
+
     var body: some View { content(DiagramOptions(layout: defaults.layout)) }
 }
 
