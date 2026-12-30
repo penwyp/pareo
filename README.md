@@ -11,13 +11,25 @@ swift build -c release --product pareo
 .build/release/pareo README.md
 .build/release/pareo --print --no-color --width 120 README.md
 cat README.md | .build/release/pareo -
-bash scripts/build-native.sh       # macOS: dist/Pareo.app 与 dist/pareo
+make bundle                       # macOS: dist/Pareo.app 与 dist/pareo
 open dist/Pareo.app
 dist/pareo --app README.md        # App 已注册后
 dist/pareo --graphics README.md   # Kitty/Ghostty 原生图形（macOS）
 ```
 
-可自行将 dist/pareo 加入 PATH，或设置 `alias pr=pareo`；安装脚本不覆盖任何系统命令或默认文件关联。
+在 macOS 上运行 `make release` 会打包并签名，请求旧版 Pareo 正常退出，然后安装或原子替换 `/Applications/Pareo.app`。签名校验通过后删除 `dist/Pareo.app`，保留 `dist/pareo`。只需打包时使用 `make bundle`。
+
+安装后，`~/.local/bin/pareo` 链接到 App 内的 CLI。`make release` 不读写 shell 配置，不改 PATH、系统 `/usr/bin/pr`、文件关联或原有 PenRead。
+
+交互式 zsh 的 `pr` 别名由独立函数适配。首次配置时把 [scripts/pr.zsh](scripts/pr.zsh) 的内容放入 Foundry 的 `~/.config/foundry/local.zsh` 或普通 zsh 的 `.zshrc`，新开终端即可使用。后续升级只需 `make release`。
+
+```sh
+pr README.md
+pr --app README.md
+cat README.md | pr -
+```
+
+使用 Foundry 时，`pr --web README.md`、`pr 目录` 和交互式无参数 `pr` 沿用第一版预览，`pr-old` 保留原入口。脚本中请直接调用 `pareo`。
 
 ## 设计
 

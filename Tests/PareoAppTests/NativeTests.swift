@@ -134,6 +134,16 @@ struct NativeTests {
         model.moveMatch(1);#expect(model.anchor != first)
         model.moveMatch(-1);#expect(model.anchor==first)
         try await snapshot(ReaderWindow(model:model),width:1120,height:780,name:"search")
+        model.query = "e"; await model.refreshSearch(debounce: false)
+        let total = source.lowercased().filter { $0 == "e" }.count
+        let visibleHits = try #require(model.document).blocks.reduce(0) { $0 + $1.text.lowercased().filter { $0 == "e" }.count }
+        #expect(visibleHits <= total && model.matchCount == "1 / \(visibleHits)")
+        let firstHit = model.anchor
+        model.moveMatch(1)
+        #expect(model.anchor == firstHit && model.selection?.occurrence == 1)
+        model.moveMatch(-1)
+        model.moveMatch(-1)
+        #expect(model.matchCount == "\(visibleHits) / \(visibleHits)")
         model.query="not found";await model.refreshSearch(debounce:false)
         #expect(model.matches.isEmpty)
         model.moveMatch(1);model.endSearch()
@@ -147,6 +157,7 @@ struct NativeTests {
         let diagram=try #require(model.document?.blocks.first(where:{$0.kind == .diagram}))
         model.pin(diagram)
         try await snapshot(ReaderWindow(model:model),width:1400,height:800,name:"pinned-wide")
+        try await snapshot(ReaderWindow(model:model),width:920,height:660,name:"pinned-boundary")
         model.toggleOutline();#expect(!model.showOutline)
         try await snapshot(ReaderWindow(model:model),width:760,height:780,name:"pinned-narrow")
         model.pin(nil);model.toggleOutline()
@@ -177,9 +188,9 @@ struct NativeTests {
         let value=try #require(state.result?.data)
         #expect(PDFDocument(data:value)?.pageCount==1)
         state.zoom(9);#expect(state.scale==4)
-        state.zoom(-9);#expect(state.scale==0.875)
+        state.zoom(-9);#expect(state.scale==0.15)
         state.resize(380);#expect(state.widthBucket==256)
-        state.fit();#expect(state.scale<=1 && state.scale>=0.1)
+        state.fit();#expect(state.scale<=1 && state.scale>=0.15)
         state.actualSize();#expect(state.scale==1)
         state.select("A");#expect(state.selected?.outgoing==["B"])
         try await snapshot(DiagramCard(source:source,onPin:{},state:state),width:700,height:500,name:"diagram-node")
@@ -190,9 +201,18 @@ struct NativeTests {
         state.setExpanded(true);#expect(state.expanded)
         try await snapshot(DiagramDetail(source:source,state:state),width:760,height:600,name:"diagram-expanded")
         state.setExpanded(false)
-        let board=NSPasteboard(name:NSPasteboard.Name("pareo.test."+UUID().uuidString))
-        state.copy(source,to:board);#expect(board.string(forType:.string)==source)
-        board.clearContents()
+        // AppKit can return nil despite its non-optional annotation in an isolated
+        // process without a pasteboard server. CI requires the real round trip.
+        let destination: NSPasteboard? = NSPasteboard(name: NSPasteboard.Name("pareo.test." + UUID().uuidString))
+        let item = state.copy(source, to: destination)
+        #expect(item.string(forType: .string) == source)
+        if let board = destination {
+            #expect(board.string(forType:.string)==source)
+            board.clearContents()
+            board.releaseGlobally()
+        } else {
+            #expect(ProcessInfo.processInfo.environment["CI"] == nil, "CI requires a named AppKit pasteboard")
+        }
         let bad=DiagramPresentation(cache:DiagramCache())
         await bad.load("not a Mermaid diagram",dark:false)
         #expect(bad.result?.data==nil && bad.result?.diagnostics.isEmpty==false)
@@ -204,11 +224,23 @@ struct NativeTests {
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
         defer {try? FileManager.default.removeItem(at:root)}
         let image=root.appendingPathComponent("thumbnail.png")
-        let rep=try #require(NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:160,pixelsHigh:96,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:NSColorSpaceName.deviceRGB,bytesPerRow:0,bitsPerPixel:0))
-        for x in 0..<160 {for y in 0..<96 {rep.setColor(x<80 ? NSColor.systemBlue:NSColor.systemTeal,atX:x,y:y)}}
+        let rep=try #require(NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:8,pixelsHigh:8,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:NSColorSpaceName.deviceRGB,bytesPerRow:0,bitsPerPixel:0))
+        for x in 0..<8 {for y in 0..<8 {rep.setColor(NSColor(deviceRed: 0, green: 0, blue: 1, alpha: 1),atX:x,y:y)}}
         let png=try #require(rep.representation(using:NSBitmapImageRep.FileType.png,properties:[:]))
         try png.write(to:image)
         #expect(await LocalImage.thumbnail(image) != nil)
+        let natural = try #require(await LocalImage.thumbnail(image))
+        #expect(natural.size.width <= 8 && natural.size.height <= 8)
+        let retina = root.appendingPathComponent("thumbnail@2x.png")
+        try png.write(to: retina)
+        #expect(await LocalImage.thumbnail(retina)?.size == CGSize(width: 4, height: 4))
+        let shot = try await snapshot(LocalImage(url: image, alt: "sample", columnWidth: 280), width: 280, height: 100, name: "tiny-image")
+        let blue = (0..<shot.pixelsWide).filter { x in
+            guard let color = shot.colorAt(x: x, y: shot.pixelsHigh / 2)?.usingColorSpace(.sRGB) else { return false }
+            return color.blueComponent > 0.8 && color.redComponent < 0.2
+        }
+        #expect(blue.count == shot.pixelsWide * 8 / 280)
+        #expect(blue.first == (shot.pixelsWide - blue.count) / 2)
         #expect(await LocalImage.thumbnail(nil) == nil)
         #expect(await LocalImage.thumbnail(root.appendingPathComponent("missing.png")) == nil)
         let bad=root.appendingPathComponent("bad.png");try Data("not a png".utf8).write(to:bad)
@@ -244,22 +276,428 @@ struct NativeTests {
         let bytes=try #require(result.data)
         let pdf=try #require(PDFDocument(data:bytes))
         let page=try #require(pdf.page(at:0))
-        let view=ClickablePDF(frame:CGRect(x:0,y:0,width:600,height:400))
-        view.document=pdf;view.nodes=result.nodes
-        view.geometryWidth=result.geometryWidth;view.geometryHeight=result.geometryHeight
-        let bounds=page.bounds(for:.mediaBox)
-        let width=try #require(result.geometryWidth),height=try #require(result.geometryHeight)
-        let frame=try #require(result.nodes.first(where:{$0.id=="A"})?.frame)
-        // Verify the mapper on the actual generated PDF's coordinate system.
-        let point=CGPoint(x:bounds.minX+(frame.x+frame.width/2)/width*bounds.width,
-                          y:bounds.maxY-(frame.y+frame.height/2)/height*bounds.height)
-        if abs(Double(bounds.width/bounds.height)-width/height)<0.03 {
-            #expect(view.nodeID(at:point,pageBounds:bounds)=="A")
-        } else {#expect(view.nodeID(at:point,pageBounds:bounds)==nil)}
-        #expect(view.nodeID(at:CGPoint(x:-100,y:-100),pageBounds:bounds)==nil)
-        view.geometryWidth=nil
-        #expect(view.nodeID(at:point,pageBounds:bounds)==nil)
+        let bounds = page.bounds(for: .mediaBox)
+        let transform = try #require(result.transform)
+        #expect(abs(bounds.width - transform.canvasWidth) < 0.1)
+        #expect(abs(bounds.height - transform.canvasHeight) < 0.1)
+        let captioned = await DiagramCache().render("---\ntitle: A much wider caption for a short chart\n---\n" + source, dark: false)
+        let shifted = try #require(captioned.transform)
+        #expect(abs(shifted.canvasWidth - (captioned.pageWidth ?? 0)) < 0.1)
+        #expect(abs(shifted.canvasHeight - (captioned.pageHeight ?? 0)) < 0.1)
+        #expect(shifted.originY == transform.originY + 26 && shifted.originX > transform.originX)
+        let view = DiagramCanvasView(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
+        let frame = try #require(result.nodes.first(where: { $0.id == "A" })?.frame)
+        let point = CGPoint(x: (600 - bounds.width)/2 + transform.originX + (frame.x + frame.width/2)*transform.fitScale,
+                            y: (400 - bounds.height)/2 + transform.originY + (frame.y + frame.height/2)*transform.fitScale)
+        #expect(view.nodeID(at: point) == nil)
+        view.configure(result, scale: 1, canvas: .white, selected: nil, query: "")
+        #expect(view.nodeID(at: point) == "A")
+        let offscreen = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: offscreen)
+        #expect(inkBands(offscreen).count >= 2)
+        #expect(view.nodeID(at: CGPoint(x: -100, y: -100)) == nil)
+        var missing = result
+        missing.transform = nil
+        view.configure(missing, scale: 1, canvas: .white, selected: nil, query: "")
+        #expect(view.nodeID(at: point) == nil)
     }
+    @Test func mountedDiagramLayoutPreference() async throws {
+        _ = NSApplication.shared
+        let suite = "pareo.tests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cache = DiagramCache()
+        let card = DiagramPresentation(cache: cache), pinned = DiagramPresentation(cache: cache)
+        let source = "flowchart TD\nA[hello [1]] --> B"
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 480),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: HStack {
+            DiagramCard(source: source, state: card)
+            DiagramCard(source: source, state: pinned, fill: true)
+        }.defaultAppStorage(defaults))
+        window.orderFrontRegardless()
+        for mode in [DiagramLayoutMode.auto, .author, .auto] {
+            defaults.set(mode.rawValue, forKey: "pareo.diagramLayout")
+            let automatic = mode == .auto
+            for state in [card, pinned] {
+                for _ in 0..<100 {
+                    if state.requested?.automatic == automatic && state.result?.repaired == automatic { break }
+                    try await Task.sleep(for: .milliseconds(15))
+                }
+                #expect(state.automatic == automatic && state.selectedNode == nil)
+                #expect(state.result?.repaired == automatic)
+                if automatic { state.select("A") }
+            }
+        }
+        let key = try #require(card.requested)
+        let fresh = DiagramPresentation(cache: cache)
+        #expect(fresh.result == nil && fresh.displayed(for: key)?.repaired == true)
+    }
+
+    @Test func symlinkTargetReload() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = root.appendingPathComponent("real")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = folder.appendingPathComponent("document.md")
+        let link = root.appendingPathComponent("link.md")
+        try "# Start".write(to: target, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        let model = ReaderModel()
+        model.open(link)
+        try await wait(model)
+        let watcher = Task { await model.watch(link) }
+        defer { watcher.cancel() }
+        try await Task.sleep(for: .milliseconds(150))
+        for (i, atomic) in [false, true, false].enumerated() {
+            try "# Edit \(i)".write(to: target, atomically: atomic, encoding: .utf8)
+            for _ in 0..<100 {
+                if model.document?.headings.first?.text == "Edit \(i)" { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(model.document?.headings.first?.text == "Edit \(i)")
+            #expect(model.openURL == link && model.document?.url == link)
+        }
+    }
+
+    @Test func tableSearchSelection() async throws {
+        let doc = Reader.parse("| A | B |\n|---|---|\n| hit hit | x |\n| y | HIT **hit** |")
+        let table = try #require(doc.blocks.first)
+        let model = ReaderModel()
+        model.document = doc
+        model.query = " | "
+        await model.refreshSearch(debounce: false)
+        #expect(model.matches.isEmpty)
+        model.query = "hit"
+        await model.refreshSearch(debounce: false)
+        #expect(model.matchCount == "1 / 4")
+        model.moveMatch(-1)
+        let view = BlockView(block: table, document: doc, size: 18, paper: .white,
+                             columnWidth: 440, query: model.query, currentHit: model.selection?.occurrence)
+        let active = try #require(view.tableSelection)
+        #expect(active.row == 2 && active.column == 1 && active.occurrence == 1)
+        let bitmap = try await snapshot(view.environment(\.colorScheme, .light).background(.white),
+                                        width: 440, height: 170, name: "table-current-hit")
+        // The second hit in the right-hand cell is orange, the other three are yellow.
+        var orange = 0, yellow = 0
+        for x in (bitmap.pixelsWide / 2)..<bitmap.pixelsWide {
+            for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
+                guard let c = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                      c.redComponent > 0.9, c.blueComponent < 0.7 else { continue }
+                if c.greenComponent < 0.86 { orange += 1 } else { yellow += 1 }
+            }
+        }
+        #expect(orange > 20 && yellow > 20)
+    }
+
+    @Test func reloadWithSelectionAndSearch() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("指南.md")
+        let model = ReaderModel()
+        let graph = "\n\n```mermaid\nflowchart TD\nA --> B\n```"
+        let source = "# First\n\nneedle one\n\nneedle two\n\n## Location\n\nstay here" + graph
+        try source.write(to: url, atomically: true, encoding: .utf8)
+        model.open(url)
+        try await wait(model)
+        model.beginSearch()
+        model.query = "needle"
+        await model.refreshSearch(debounce: false)
+        model.moveMatch(1)
+        #expect(model.matchCount == "2 / 2")
+        model.pin(model.document?.blocks.last)
+        let pinned = try #require(model.pinned)
+        let anchor = try #require(model.document?.blocks.first { $0.text == "stay here" }?.id)
+        model.navigate(anchor)
+        #expect(model.position.active == model.document?.headings.last?.id)
+        try ("needle before\n\n" + source).write(to: url, atomically: true, encoding: .utf8)
+        model.reload()
+        try await wait(model)
+        #expect(model.anchor == anchor && model.matchCount == "3 / 3")
+        #expect(model.pinned?.id == pinned.id && model.pinned?.line == pinned.line + 2)
+        var staleID = pinned
+        staleID.id = "stale"
+        model.pin(staleID)
+        model.reload()
+        try await wait(model)
+        #expect(model.pinned?.id == pinned.id)
+
+        let watcher = Task { await model.watch(url) }
+        defer { watcher.cancel() }
+        try await Task.sleep(for: .milliseconds(140))
+        for (index, atomic) in [true, false, true, false].enumerated() {
+            try "# Edit \(index)\n\nstay here".write(to: url, atomically: atomic, encoding: .utf8)
+            for _ in 0..<100 {
+                if model.document?.headings.first?.text == "Edit \(index)" { break }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            try await wait(model)
+            #expect(model.document?.headings.first?.text == "Edit \(index)")
+            #expect(model.anchor == anchor)
+            #expect(model.pinned == nil)
+            #expect(model.matchCount == "0 项")
+        }
+        let other = dir.appendingPathComponent("其他 文档.md")
+        try "# 章节！\n\n# 章节！".write(to: other, atomically: true, encoding: .utf8)
+        let target = try #require(Reader.resolveLink("其他 文档.md#章节-1", relativeTo: url))
+        #expect(model.follow(target) == .handled)
+        try await wait(model)
+        #expect(model.openURL == other && model.anchor == model.document?.headings.last?.id)
+    }
+
+    @Test func concurrentPalettesAndScale() async throws {
+        let cache = DiagramCache()
+        let source = "flowchart LR\nA[Start] --> B[Middle]\nB --> C[End]\nD[Other] --> C"
+        let rendered = await withTaskGroup(of: (DiagramPalette, DiagramResult).self) { group in
+            for palette in DiagramPalette.allCases {
+                for _ in 0..<3 {
+                    group.addTask { (palette, await cache.render(source, dark: false, palette: palette)) }
+                }
+            }
+            group.addTask { (.auto, await cache.render("flowchart TD\nX --> Y", dark: true)) }
+            var values: [DiagramPalette: Set<Data>] = [:]
+            for await (palette, result) in group {
+                #expect(result.data != nil && result.nodes.allSatisfy { $0.frame != nil })
+                if let data = result.data { values[palette, default: []].insert(data) }
+            }
+            return values
+        }
+        #expect(rendered.count == 5)
+        #expect(rendered.values.allSatisfy { $0.count == 1 || $0.count == 2 })
+        #expect(Set(rendered.values.flatMap { $0 }).count == 6)
+        #expect(Set(DiagramPalette.allCases.map { $0.theme(dark: false).fingerprint }).count == 5)
+        #expect(DiagramPalette.allCases.allSatisfy { !$0.title.isEmpty })
+        let state = DiagramPresentation(cache: cache)
+        await state.load(source, dark: false, palette: .jade)
+        #expect(state.result?.data == rendered[.jade]?.first)
+        state.select("C")
+        #expect(state.trace == "上游 Start、Middle、Other  ·  下游 无")
+        state.select("C")
+        #expect(state.selected == nil)
+        #expect(defaultReadingScale(availableWidth: 300, pageWidth: 100) == 1)
+        #expect(defaultReadingScale(availableWidth: 900, pageWidth: 1000) == 0.9)
+        #expect(defaultReadingScale(availableWidth: 100, pageWidth: 1000) == 0.875)
+        #expect(defaultReadingScale(availableWidth: 100, pageWidth: 0) == 1)
+        let chain = "flowchart LR\n" + (0..<35).map { "N\($0) --> N\($0+1)" }.joined(separator: "\n")
+        state.toggleAutomatic()
+        state.resize(800)
+        await state.load(chain, dark: false)
+        #expect(state.scale == 0.875)
+        state.toggleFit()
+        let fit = state.scale
+        #expect(fit > 0.15 && fit < 0.875)
+        state.zoom(-0.02)
+        #expect(state.scale < fit)
+        state.fit()
+        state.toggleFit()
+        #expect(state.scale == 0.875)
+        let stale = Task { await state.load(chain + "\nN36 --> Last", dark: true, palette: .blue) }
+        for _ in 0..<100 where state.requested?.palette != .blue { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(state.requested?.source.hasSuffix("Last") == true)
+        await state.load(source, dark: false, palette: .ink)
+        await stale.value
+        #expect(state.result?.nodes.first?.label == "Start")
+    }
+
+    @Test func exactCanvasGeometry() async throws {
+        let cache = DiagramCache()
+        for count in [2, 55] {
+            let source = "flowchart LR\n" + (0..<count).map { "N\($0) --> N\($0+1)" }.joined(separator: "\n")
+            let result = await cache.render(source, dark: false, automatic: false)
+            let transform = try #require(result.transform)
+            #expect((count == 2) == (transform.fitScale == 1))
+            #expect(abs((result.pageWidth ?? 0) - transform.canvasWidth) < 0.1)
+            #expect(abs((result.pageHeight ?? 0) - transform.canvasHeight) < 0.1)
+            let scroll = DiagramScrollView(frame: CGRect(x: 0, y: 0, width: 650, height: 300))
+            for scale in [0.15, 1.0, 2.5] {
+                scroll.canvas.configure(result, scale: scale, canvas: .white, selected: nil, query: "")
+                scroll.resizeCanvas()
+                let geometry = try #require(scroll.canvas.geometry)
+                for node in result.nodes {
+                    let frame = try #require(node.frame)
+                    let box = geometry.rect(frame)
+                    #expect(scroll.canvas.nodeID(at: CGPoint(x: box.midX, y: box.midY)) == node.id)
+                    #expect(abs(box.width - frame.width * scale * transform.fitScale) < 0.0001)
+                }
+            }
+            let invalid = DiagramGeometry(transform: transform, offset: .zero, scale: 0)
+            #expect(invalid.nodeID(at: .zero, nodes: result.nodes) == nil)
+        }
+    }
+
+    // Count bands containing actual glyphs rather than borders or backgrounds.
+    private func inkBands(_ image: NSBitmapImageRep) -> [Range<Int>] {
+        var bands: [Range<Int>] = []
+        for y in 0..<image.pixelsHigh {
+            var dark = 0
+            for x in stride(from: 5, to: image.pixelsWide - 5, by: 2) {
+                if let rgb = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                   rgb.alphaComponent > 0.8 && rgb.brightnessComponent < 0.55 {
+                    dark += 1
+                    if dark == 3 { break }
+                }
+            }
+            if dark < 3 { continue }
+            if let last = bands.last, y <= last.upperBound + 3 {
+                bands[bands.count - 1] = last.lowerBound..<(y + 1)
+            } else { bands.append(y..<(y + 1)) }
+        }
+        return bands
+    }
+    @Test func bodyRowsQuoteAndHighlight() async throws {
+        let doc = Reader.parse("""
+        | Column | Status |
+        |---|---|
+        | First body | Content |
+        | Second body | Content | Additional column |
+        | Third body | Content |
+        | Last body | Content |
+
+        > A short quotation
+        """)
+        let table = try #require(doc.blocks.first)
+        let widths = BlockView.columnWidths(table.rows, width: 600, font: 15)
+        #expect(widths.count == 3 && widths.last! > widths[1])
+        #expect(abs(widths.reduce(0, +) - 600) < 0.01)
+        let rows = BlockView(block: table, document: doc, size: 16, paper: .white, columnWidth: 600, query: "body")
+        let shot = try await snapshot(rows.foregroundStyle(.black).background(.white), width: 600, height: 340, name: "table-body")
+        #expect(inkBands(shot).count == 5)
+        let quote = BlockView(block: try #require(doc.blocks.last), document: doc, size: 16, paper: .white)
+        let host = NSHostingView(rootView: quote.frame(width: 600))
+        #expect((30...70).contains(host.fittingSize.height))
+        let bitmap = try await snapshot(quote.frame(width: 600, height: 500).background(.white),
+                                        width: 600, height: 500, name: "quote-height")
+        let bar = (0..<bitmap.pixelsHigh).filter { y in
+            guard let rgb = bitmap.colorAt(x: 1, y: y)?.usingColorSpace(.sRGB) else { return false }
+            return min(rgb.redComponent, rgb.greenComponent, rgb.blueComponent) < 0.8
+        }
+        let height = Double(bar.count) * 500 / Double(bitmap.pixelsHigh)
+        #expect((30...70).contains(height))
+        var rich = AttributedString("café CA")
+        var end = AttributedString("FE")
+        end.foregroundColor = .purple
+        rich += end
+        let highlightedText = highlighted(rich, query: "cafe")
+        #expect(highlightedText.runs.filter { $0.backgroundColor != nil }.count == 3)
+        let code = Reader.parse("```swift\n" + String(repeating: "let x = 42\n", count: 1250) + "```")
+        let first = try #require(code.blocks.first)
+        let codeView = BlockView(block: first, document: code, size: 16, paper: .white)
+        #expect(codeView.completeCode == String(repeating: "let x = 42\n", count: 1250))
+    }
+
+    @Test func styledVectorOnScreen() async throws {
+        let example = """
+        flowchart LR
+            A["控制面地域与集群"] -->|确认来源和部署| B["账户"]
+            B -->|account_id| C["Database"]
+            C -->|database_id| D["Collection"]
+            D -.->|完整 ID 在已知集合路由点查| E["分区及 replica_set"]
+            E -.->|登记的 namespace 和 Pod 名| F["已核实的 Pod UID"]
+            G["集群树 Pod 登记"] -->|确认逻辑集群成员| F
+            H["Kubernetes Pod"] -->|UID 与调度节点名| F
+            F -->|物理集群与 spec.nodeName| I["Kubernetes Node 及 InternalIP"]
+            classDef source fill:#fff3cd,stroke:#b8860b,color:#222;
+            classDef boundary fill:#ffe0b2,stroke:#ef6c00,color:#222;
+            classDef terminal fill:#ffebee,stroke:#c62828,color:#222;
+            class A,G,H source;
+            class E,F boundary;
+            class I terminal;
+        """
+        let doc = Reader.parse("```mermaid\n" + example + "\n```")
+        let source = try #require(doc.blocks.first?.text)
+        let state = DiagramPresentation(cache: DiagramCache())
+        await state.load(source, dark: false)
+        let result = try #require(state.result)
+        #expect(result.data != nil && result.nodes.count == 9)
+        #expect(result.diagnostics.count == 1 && result.nodes.allSatisfy { $0.frame != nil })
+        let roots = try result.nodes.filter { $0.incoming.isEmpty }.map { try #require($0.frame).y }
+        #expect(roots.count == 3 && roots.max()! - roots.min()! <= 2)
+        let surface = DiagramSurface(result: result, scale: 1, canvas: .white, selected: nil, query: "",
+                                     onNode: state.select, onZoom: state.zoom)
+        let image = try await snapshot(surface, width: 980, height: 850, name: "resource-metadata")
+        #expect(inkBands(image).count >= 6)
+        state.select("E")
+        #expect(state.trace?.contains("控制面地域与集群") == true && state.trace?.contains("Kubernetes Node") == true)
+        try await snapshot(DiagramCard(source: source, state: state, query: "Pod").background(.white),
+                           width: 980, height: 820, name: "resource-trace")
+        let repaired = "flowchart TD\nA[hello [1]] --> B"
+        await state.load(repaired, dark: false)
+        #expect(state.result?.repaired == true && state.result?.data != nil)
+        state.toggleAutomatic()
+        await state.load(repaired, dark: false)
+        #expect(state.result?.repaired == false && state.result?.data == nil)
+    }
+
+    @Test func canvasMouseAndPan() async throws {
+        let state = DiagramPresentation(cache: DiagramCache(), automatic: false)
+        let source = "flowchart LR\nA[Origin] --> B[Middle]\nB --> C[End]\nB --> A\nX[Alone]"
+        await state.load(source, dark: false)
+        let result = try #require(state.result)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 320, height: 180),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let scroll = DiagramScrollView(frame: window.contentLayoutRect)
+        window.contentView = scroll
+        let canvas = scroll.canvas
+        canvas.configure(result, scale: 2, canvas: .white, selected: "B", query: "Origin")
+        canvas.onNode = state.select
+        scroll.resizeCanvas()
+        let geometry = try #require(canvas.geometry)
+        let first = try #require(result.nodes.first?.frame)
+        let box = geometry.rect(first)
+        let center = canvas.convert(CGPoint(x: box.midX, y: box.midY), to: nil)
+        func mouse(_ type: NSEvent.EventType, dx: CGFloat = 0) throws -> NSEvent {
+            let event: NSEvent? = NSEvent.mouseEvent(with: type, location: CGPoint(x: center.x + dx, y: center.y),
+                modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1)
+            guard let event else { throw CocoaError(.coderInvalidValue) }
+            return event
+        }
+        for expected in ["A", nil] {
+            canvas.mouseDown(with: try mouse(.leftMouseDown))
+            canvas.mouseUp(with: try mouse(.leftMouseUp))
+            #expect(state.selectedNode == expected)
+        }
+        canvas.mouseDown(with: try mouse(.leftMouseDown))
+        canvas.mouseDragged(with: try mouse(.leftMouseDragged, dx: -40))
+        canvas.mouseUp(with: try mouse(.leftMouseUp, dx: -40))
+        #expect(state.selectedNode == nil && canvas.visibleRect.minX > 0)
+
+        final class OuterReader: NSResponder {
+            var received = 0
+            override func scrollWheel(with event: NSEvent) { received += 1 }
+        }
+        let reader = OuterReader()
+        let parent = scroll.nextResponder
+        scroll.nextResponder = reader
+        defer { scroll.nextResponder = parent }
+        canvas.configure(result, scale: 0.25, canvas: .white, selected: nil, query: "")
+        scroll.resizeCanvas()
+        scroll.onZoom = state.zoom
+        let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                         wheel1: 5, wheel2: 0, wheel3: 0))
+        wheel.flags = []
+        scroll.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
+        #expect(reader.received == 1)
+        let initial = state.scale
+        wheel.flags = .maskCommand
+        let precise = try #require(NSEvent(cgEvent: wheel))
+        scroll.scrollWheel(with: precise)
+        #expect(state.scale > initial && reader.received == 1)
+        #expect(abs(state.scale - initial - precise.scrollingDeltaY * 0.005) < 0.0001)
+        let mouseWheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+                                              wheel1: 1, wheel2: 0, wheel3: 0))
+        mouseWheel.flags = .maskCommand
+        let mouseEvent = try #require(NSEvent(cgEvent: mouseWheel))
+        let before = state.scale
+        scroll.scrollWheel(with: mouseEvent)
+        #expect(abs(state.scale - before - mouseEvent.scrollingDeltaY * 0.12) < 0.0001)
+    }
+
     @Test func cacheExpiryAndCapacity() async throws {
         let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer{try? FileManager.default.removeItem(at:dir)}
@@ -318,11 +756,11 @@ struct NativeTests {
             try png.write(to:dir.appendingPathComponent(name+".png"))
         }
     }
-    private func snapshot<V:View>(_ view:V,width:CGFloat,height:CGFloat,name:String) async throws {
+    @discardableResult private func snapshot<V:View>(_ view:V,width:CGFloat,height:CGFloat,name:String) async throws -> NSBitmapImageRep {
         _=NSApplication.shared
         let window=NSWindow(contentRect:CGRect(x:0,y:0,width:width,height:height),styleMask:[.titled,.resizable],backing:.buffered,defer:false)
         window.isReleasedWhenClosed=false
-        let controller=NSHostingController(rootView:view.frame(width:width,height:height))
+        let controller=NSHostingController(rootView:view.frame(width:width,height:height).background(Color(nsColor: .windowBackgroundColor)))
         window.contentViewController=controller
         window.setContentSize(NSSize(width:width,height:height))
         defer{window.orderOut(nil);window.close()}
@@ -338,6 +776,7 @@ struct NativeTests {
             try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
             try png.write(to:dir.appendingPathComponent(name+".png"))
         }
+        return bitmap
     }
     private func wait(_ model:ReaderModel) async throws {
         for _ in 0..<200 where model.busy { try await Task.sleep(for:.milliseconds(20)) }

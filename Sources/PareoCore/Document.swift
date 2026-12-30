@@ -63,7 +63,32 @@ public struct ReadingDocument: Sendable {
     }
     public func matches(_ query: String) -> [String] {
         guard !query.isEmpty else { return [] }
-        return blocks.filter { $0.text.localizedStandardContains(query) }.map(\.id)
+        return blocks.filter { block in
+            if block.kind == .table {
+                return block.rows.joined().contains { $0.map(\.text).joined().localizedStandardContains(query) }
+            }
+            return block.text.localizedStandardContains(query)
+        }.map(\.id)
+    }
+    public func headingID(forFragment fragment: String) -> String? {
+        let raw = fragment.hasPrefix("#") ? String(fragment.dropFirst()) : fragment
+        let target = Reader.headingSlug(raw.removingPercentEncoding ?? raw)
+        guard !target.isEmpty else { return nil }
+        // A literal heading such as "Title-1" also occupies its generated slug.
+        var suffixes: [String: Int] = [:]
+        for heading in headings {
+            let base = Reader.headingSlug(heading.text)
+            var suffix = suffixes[base, default: 0]
+            var slug = base
+            while suffixes[slug] != nil {
+                suffix += 1
+                slug = "\(base)-\(suffix)"
+            }
+            if slug == target { return heading.id }
+            suffixes[base] = suffix
+            suffixes[slug] = 0
+        }
+        return nil
     }
     public func restoreAnchor(_ id: String?, line: Int?) -> String? {
         if let id, blocks.contains(where: { $0.id == id }) { return id }
@@ -74,6 +99,23 @@ public struct ReadingDocument: Sendable {
 
 public enum Reader {
     private static let markdownExtensions: Set<String> = ["md","markdown","mdown","mkd","mkdn","mdx","qmd","rmd"]
+    public static func headingSlug(_ text: String) -> String {
+        text.lowercased().precomposedStringWithCanonicalMapping
+            .replacingOccurrences(of: #"[^\p{Letter}\p{Number}_\-\s]"#, with: "", options: .regularExpression)
+            .split(whereSeparator: \.isWhitespace).joined(separator: "-")
+    }
+    public static func resolveLink(_ destination: String, relativeTo documentURL: URL?) -> URL? {
+        guard !destination.isEmpty else { return nil }
+        // Preserve valid escapes and IPv6 hosts, including in links with unencoded CJK or spaces.
+        let allowed = CharacterSet.urlQueryAllowed.union(CharacterSet(charactersIn: "#%[]"))
+        let link = destination.contains("%")
+            ? destination.replacingOccurrences(of: #"%(?![0-9a-fA-F]{2})"#, with: "%25", options: .regularExpression)
+            : destination
+        guard let encoded = link.addingPercentEncoding(withAllowedCharacters: allowed),
+              let url = URL(string: encoded, relativeTo: documentURL)?.absoluteURL,
+              let scheme = url.scheme?.lowercased(), ["http", "https", "file"].contains(scheme) else { return nil }
+        return url
+    }
     public static func kind(for url: URL?) -> DocumentKind {
         guard let url else { return .markdown }
         let ext = url.pathExtension.lowercased()
@@ -110,6 +152,7 @@ public enum Reader {
             if text.utf8.count >= 256 * 1024, let direct = directMarkdown(text) {
                 builder = direct
             } else {
+                builder.markdown = text[...]
                 let root = Document(parsing: text)
                 for child in root.children { builder.visit(child) }
             }
@@ -124,6 +167,7 @@ public enum Reader {
     static func markdownBlocks(_ text: String, direct: Bool) -> [Block]? {
         if direct { return directMarkdown(text)?.blocks }
         var b=Builder()
+        b.markdown = text[...]
         for child in Document(parsing:text).children { b.visit(child) }
         return b.blocks
     }
@@ -139,6 +183,7 @@ public enum Reader {
         guard let document=cmark_parser_finish(parser) else { return nil }
         defer { cmark_node_free(document) }
         var builder=Builder()
+        builder.markdown = text[...]
         var child=cmark_node_first_child(document)
         while let node=child {
             guard builder.visitCmark(node) else { return nil }
@@ -153,7 +198,7 @@ public enum Reader {
               !path.hasPrefix("//") else { return nil }
         let base = document.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
         let candidate = base.appendingPathComponent(path.removingPercentEncoding ?? path).resolvingSymlinksInPath().standardizedFileURL
-        guard candidate.path.hasPrefix(base.path + "/"),
+        guard candidate.path.hasPrefix(base.path == "/" ? "/" : base.path + "/"),
               ["png","jpg","jpeg","gif","webp","tif","tiff","heic","bmp"].contains(candidate.pathExtension.lowercased()) else { return nil }
         return candidate
     }
@@ -161,6 +206,48 @@ public enum Reader {
 private struct Builder {
     var blocks: [Block] = []
     var occurrences: [UInt64: Int] = [:]
+    var markdown: Substring = ""
+    private var sourceLine = 1
+
+    // Rows arrive in document order. Advance only to this row, without splitting
+    // the rest of the document or rescanning earlier tables.
+    mutating func tableRow(_ cells: [[Run]], at start: SourceLocation?) -> [[Run]] {
+        guard !cells.isEmpty, cells.count < 256, let start else { return cells }
+        while sourceLine < start.line {
+            guard let end = markdown.utf8.firstIndex(where: { $0 == 10 || $0 == 13 }) else { return cells }
+            markdown = markdown[markdown.index(after: end)...] // CRLF is one Character.
+            sourceLine += 1
+        }
+        var bytes = markdown.utf8.dropFirst(start.column - 1).prefix { $0 != 10 && $0 != 13 }
+        while bytes.last == 32 || bytes.last == 9 { bytes = bytes.dropLast() }
+        if bytes.first == 124 { bytes = bytes.dropFirst() }
+
+        var count = 1, slashes = 0, keep = cells.count
+        var fixes: [String.Index] = []
+        for i in bytes.indices {
+            let byte = bytes[i]
+            if byte == 92 { slashes += 1; continue }
+            if byte == 124 && slashes.isMultiple(of: 2) {
+                // cmark otherwise treats even a doubled backslash as escaping the pipe.
+                if slashes > 0 { fixes.append(i); keep = min(keep, count - 1) }
+                if bytes.index(after: i) != bytes.endIndex { count += 1 }
+                if count > 256 { return cells }
+            }
+            slashes = 0
+        }
+        guard count > cells.count else { return cells }
+        var raw = "|"
+        var cursor = bytes.startIndex
+        for i in fixes {
+            raw += String(decoding: bytes[cursor..<i], as: UTF8.self) + " "
+            cursor = i
+        }
+        raw += String(decoding: bytes[cursor...], as: UTF8.self)
+        let head = String(repeating: "|x", count: count) + "|\n" + String(repeating: "|---", count: count) + "|\n"
+        guard let table = Document(parsing: head + raw).child(at: 0) as? Table,
+              let wider = table.body.child(at: 0) as? Table.Row, wider.childCount == count else { return cells }
+        return Array(cells.prefix(keep)) + wider.cells.dropFirst(keep).map { Self.inline($0) }
+    }
     mutating func append(_ kind: Block.Kind, line: Int, runs: [Run] = [], level: Int = 0, info: String = "", rows: [[[Run]]] = [], chunk: Bool = false, continuesPrevious: Bool = false) {
         if chunk {
             // For short runs, UTF-8 byte count is a safe upper bound on
@@ -176,10 +263,11 @@ private struct Builder {
             for run in runs {
                 var rest = run.text[...]
                 while !rest.isEmpty {
-                    let part = rest.prefix(max(1, 12_000 - length))
+                    let remaining = 12_000 - length
+                    let part = rest.prefix(remaining)
                     current.append(Run(String(part), style: run.style, link: run.link))
-                    length += part.count
-                    rest = rest.dropFirst(part.count)
+                    rest = rest[part.endIndex...]
+                    length += rest.isEmpty ? part.count : remaining
                     if length >= 12_000 {
                         append(kind, line: row, runs: current, level: level, info: info, continuesPrevious: continuation)
                         row += current.reduce(0) { $0 + $1.text.utf8.reduce(0) { $0 + ($1 == 10 ? 1 : 0) } }
@@ -212,7 +300,11 @@ private struct Builder {
             let language = code.language?.lowercased() ?? ""
             append(language == "mermaid" ? .diagram : .code, line: line, runs: [Run(code.code)], info: language, chunk: language != "mermaid")
         case let table as Table:
-            let rows = [Array(table.head.cells.map { Self.inline($0) })] + table.body.rows.map { Array($0.cells.map { Self.inline($0) }) }
+            var rows = [Array(table.head.cells.map { Self.inline($0) })]
+            for row in table.body.rows {
+                let cells = Array(row.cells.map { Self.inline($0) })
+                rows.append(tableRow(cells, at: row.range?.lowerBound))
+            }
             append(.table, line: line, rows: rows)
         case is ThematicBreak: append(.rule, line: line)
         case let html as HTMLBlock: append(.html, line: line, runs: [Run(html.rawHTML)], chunk: true)
@@ -355,6 +447,15 @@ private extension Builder {
                 while let cell=nextCell {
                     guard Self.name(cell)=="table_cell",let runs=Self.inlineCmark(cell) else{return false}
                     cells.append(runs);nextCell=cmark_node_next(cell)
+                }
+                if type == "table_row" {
+                    // GFM truncates body rows to the header width in both ASTs.
+                    let line = Int(cmark_node_get_start_line(row))
+                    let column = Int(cmark_node_get_start_column(row))
+                    let endLine = Int(cmark_node_get_end_line(row))
+                    let endColumn = Int(cmark_node_get_end_column(row)) + 1
+                    guard line > 0, column > 0, endColumn > 0, (line, column) <= (endLine, endColumn) else { return false }
+                    cells = tableRow(cells, at: SourceLocation(line: line, column: column, source: nil))
                 }
                 rows.append(cells);nextRow=cmark_node_next(row)
             }

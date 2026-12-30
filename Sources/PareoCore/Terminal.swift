@@ -1,4 +1,5 @@
 import Foundation
+import Dispatch
 
 public struct TerminalOptions: Sendable {
     public enum Theme: String, Sendable { case auto, light, dark }
@@ -78,7 +79,7 @@ public enum TerminalRenderer {
         if string.utf8.allSatisfy({ (32...126).contains($0) }) { return string.utf8.count }
         return string.reduce(0) { sum, ch in sum + cells(ch) }
     }
-    private static func cells(_ c: Character) -> Int {
+    static func cells(_ c: Character) -> Int {
         if c == "\t" { return 4 }
         if c.isNewline { return 0 }
         if c.unicodeScalars.contains(where: { s in
@@ -90,101 +91,301 @@ public enum TerminalRenderer {
         }) { return 2 }
         return 1
     }
+    // Store only inserted breaks in UTF-8 offsets. Moving a partially read word
+    // onto the next line only changes the column counter, never rescans the word.
+    private struct WrapState {
+        let width: Int
+        var breaks: [Int] = []
+        var column = 0
+        var afterSpace = 0
+        var spaceColumn = 0
+
+        mutating func add(at start: Int, end: Int, cells: Int, space: Bool) {
+            if cells == 0 {
+                column = 0
+                afterSpace = 0
+                return
+            }
+            if column > 0 && column + cells > width {
+                if afterSpace > 0 && column - spaceColumn + cells <= width {
+                    breaks.append(afterSpace)
+                    column -= spaceColumn
+                } else {
+                    breaks.append(start)
+                    column = 0
+                }
+                afterSpace = 0
+            }
+            column += cells
+            if space {
+                afterSpace = end
+                spaceColumn = column
+            }
+        }
+    }
+
+    private static func lineBreaks(_ text: String, width: Int) -> [Int] {
+        let width = max(2, width)
+        if text.utf8.count <= width / 4 { return [] }
+        var state = WrapState(width: width)
+        var offset = 0
+        // ASCII, CJK, Hangul syllables and standalone emoji are common in
+        // technical documents. Recheck by grapheme only for complex clusters.
+        for scalar in text.unicodeScalars {
+            let cp = scalar.value
+            let end = offset + scalar.utf8.count
+            if cp < 128 {
+                state.add(at: offset, end: end, cells: cp == 9 ? 4 : (cp == 10 || cp == 13 ? 0 : 1),
+                          space: cp == 32 || cp == 9)
+            } else if (0xA0...0x2FF).contains(cp) || (0x2010...0x2027).contains(cp) {
+                state.add(at: offset, end: end, cells: 1, space: cp == 0xA0)
+            } else if (0x3400...0x9FFF).contains(cp) || (0x3000...0x3029).contains(cp) ||
+                (0x3030...0x3096).contains(cp) ||
+                (0x30A1...0x30FA).contains(cp) || (0xFF01...0xFF60).contains(cp) ||
+                (0xAC00...0xD7A3).contains(cp) || (0xF900...0xFAFF).contains(cp) ||
+                (0x20000...0x3FFFF).contains(cp) ||
+                ((0x1F300...0x1FAFF).contains(cp) && !(0x1F3FB...0x1F3FF).contains(cp)) {
+                state.add(at: offset, end: end, cells: 2, space: cp == 0x3000)
+            } else {
+                var clusters = WrapState(width: width)
+                var index = 0
+                for ch in text {
+                    let next = index + ch.utf8.count
+                    clusters.add(at: index, end: next, cells: cells(ch), space: ch.isWhitespace)
+                    index = next
+                }
+                return clusters.breaks
+            }
+            offset = end
+        }
+        return state.breaks
+    }
+
     public static func wrap(_ text: String, width: Int) -> String {
-        let width = max(2,width)
-        if text.utf8.allSatisfy({ $0 < 128 }) {
-            var bytes:[UInt8] = []; bytes.reserveCapacity(text.utf8.count + text.utf8.count/width + 1)
-            var column=0
-            for byte in text.utf8 {
-                if byte == 10 || byte == 13 { bytes.append(byte); column=0; continue }
-                let size=byte == 9 ? 4 : 1
-                if column>0 && column+size>width { bytes.append(10); column=0 }
-                bytes.append(byte); column+=size
-            }
-            return String(decoding:bytes,as:UTF8.self)
+        let breaks = lineBreaks(text, width: width)
+        guard !breaks.isEmpty else { return text }
+        let bytes = text.utf8
+        var result: [UInt8] = []
+        result.reserveCapacity(bytes.count + breaks.count)
+        var start = bytes.startIndex
+        for offset in breaks {
+            let end = bytes.index(bytes.startIndex, offsetBy: offset)
+            result.append(contentsOf: bytes[start..<end])
+            result.append(10)
+            start = end
         }
-        if let scalar = simpleScalarWrap(text,width:width) { return scalar }
-        var result = ""; var column = 0
-        for c in text {
-            if c.isNewline { result.append(c); column = 0; continue }
-            let size = cells(c)
-            if column > 0 && column + size > width { result.append("\n"); column = 0 }
-            result.append(c); column += size
-        }
-        return result
+        result.append(contentsOf: bytes[start...])
+        return String(decoding: result, as: UTF8.self)
     }
-    // Fast path for ASCII/CJK/precomposed Hangul and standalone emoji.
-    // Anything that can form multi-scalar graphemes (combining marks, ZWJ,
-    // variation selectors, regional indicators, skin tones) falls back to
-    // Character-based wrapping; never cut a UTF-8 scalar or grapheme.
-    private static func simpleScalarWrap(_ text:String,width:Int) -> String? {
-        let input=Array(text.utf8)
-        var output:[UInt8]=[];output.reserveCapacity(input.count+input.count/width+1)
-        var i=0;var column=0
-        while i<input.count {
-            let byte=input[i]
-            if byte<128 {
-                if byte==10 || byte==13 {output.append(byte);column=0;i+=1;continue}
-                let size=byte==9 ? 4:1
-                if column>0 && column+size>width {output.append(10);column=0}
-                output.append(byte);column+=size;i+=1;continue
+
+    // Layout is independent per diagram. Keep only one bounded batch in memory,
+    // and emit the results in document order. Custom renderers stay on the caller.
+    private final class DiagramBatch: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [Int: String] = [:]
+
+        func render(_ blocks: [Block], indices: ArraySlice<Int>, width: Int,
+                    color: Bool, theme: TerminalOptions.Theme) -> [Int: String] {
+            DispatchQueue.concurrentPerform(iterations: indices.count) { offset in
+                let i = indices[indices.startIndex + offset]
+                let text = Diagrams.terminal(blocks[i].text, width: width, color: color, theme: theme)
+                lock.withLock { values[i] = text }
             }
-            let n = byte<224 ? 2 : byte<240 ? 3:4
-            guard i+n<=input.count else{return nil}
-            var cp=UInt32(byte & (n==2 ? 0x1F : n==3 ? 0x0F : 0x07))
-            for j in 1..<n {cp=(cp<<6)|UInt32(input[i+j]&0x3F)}
-            let wide=(0x3400...0x9FFF).contains(cp)||(0x3041...0x3096).contains(cp)||(0x30A1...0x30FA).contains(cp) ||
-                (0x3000...0x3003).contains(cp)||(0x3008...0x3011).contains(cp)||(0x3014...0x301F).contains(cp)||(0xFF01...0xFF5E).contains(cp) ||
-                (0xAC00...0xD7A3).contains(cp)||(0xF900...0xFAFF).contains(cp)||(0x20000...0x3FFFF).contains(cp) ||
-                ((0x1F300...0x1FAFF).contains(cp) && !(0x1F3FB...0x1F3FF).contains(cp))
-            guard wide else{return nil}
-            if column>0 && column+2>width {output.append(10);column=0}
-            for j in 0..<n {output.append(input[i+j])};column+=2;i+=n
+            return lock.withLock { values }
         }
-        return String(decoding:output,as:UTF8.self)
     }
+
     public static func render(_ doc: ReadingDocument, width: Int, color: Bool = false, theme: TerminalOptions.Theme = .auto, diagramRenderer: ((String) -> String?)? = nil) -> String {
         var output = ""
-        output.reserveCapacity(min(doc.byteCount,16*1024*1024))
-        for b in doc.blocks {
+        output.reserveCapacity(min(doc.byteCount, 16 * 1024 * 1024))
+        let width = max(width, 2)
+        let accent = theme == .light ? "34" : "36"
+        var pending = (doc.diagramCount >= 4 && diagramRenderer == nil
+            ? doc.blocks.indices.filter { doc.blocks[$0].kind == .diagram } : [])[...]
+        var batch: [Int: String] = [:]
+        var index = 0
+        while index < doc.blocks.count {
+            var b = doc.blocks[index]
+            index += 1
+            // Storage chunks do not mark word boundaries or reset the column.
+            if b.kind == .prose || b.kind == .quote || b.kind == .list {
+                while index < doc.blocks.count, doc.blocks[index].continuesPrevious {
+                    b.runs += doc.blocks[index].runs
+                    index += 1
+                }
+            }
             if !output.isEmpty && !b.continuesPrevious { output += "\n\n" }
-            let t = safe(b.text); let prefix = String(repeating: " ", count: min(b.level * 2, 24))
             let rendered: String
             switch b.kind {
-            case .heading: rendered = decorate(wrap(t, width: width), code: theme == .light ? "1;34" : "1;36", color: color)
-            case .quote: rendered = wrap(t, width: max(width - 2, 2)).split(separator: "\n", omittingEmptySubsequences: false).map { "│ " + $0 }.joined(separator: "\n")
-            case .list: rendered = prefix + wrap(t, width: max(2,width-prefix.count))
-            case .rule: rendered = String(repeating: "─", count: max(2,min(width,1000)))
-            case .image: rendered = "[Image: \(t)] \(safe(b.info))"
-            case .diagram: rendered = diagramRenderer?(b.text) ?? safe(Diagrams.terminal(b.text))
-            case .table: rendered = table(b.rows)
-            case .code,.plain,.html: rendered = t
-            case .prose: rendered = wrap(t, width: width)
+            case .heading:
+                rendered = inline(b.runs, width: width, color: color, base: b.level <= 2 ? "1;" + accent : "1")
+            case .quote:
+                let bar = decorate("│", code: accent, color: color) + " "
+                rendered = inline(b.runs, width: width - 2, color: color)
+                    .split(separator: "\n", omittingEmptySubsequences: false).map { bar + $0 }.joined(separator: "\n")
+            case .list:
+                // Reader keeps the marker (including any checkbox) in its own run.
+                let marker = safe(b.runs.first?.text ?? "")
+                let hang = columns(marker)
+                let depth = min(b.level * 2, 24, max(0, width - hang - 2))
+                let prefix = String(repeating: " ", count: depth)
+                let body = inline(Array(b.runs.dropFirst()), width: max(2, width - depth - hang), color: color)
+                let continuation = "\n" + String(repeating: " ", count: depth + hang)
+                rendered = prefix + marker + body.replacingOccurrences(of: "\n", with: continuation)
+            case .rule:
+                rendered = decorate(String(repeating: "─", count: max(2, min(width, 1000))), code: "2", color: color)
+            case .image: rendered = "[Image: \(safe(b.text))] \(safe(b.info))"
+            case .diagram:
+                let current = index - 1
+                if pending.first == current {
+                    let indices = pending.prefix(8)
+                    batch = DiagramBatch().render(doc.blocks, indices: indices, width: width, color: color, theme: theme)
+                    pending = pending.dropFirst(indices.count)
+                }
+                if let art = diagramRenderer?(b.text) { rendered = color ? art : safe(art) }
+                else {
+                    // Native renderers sanitize document content before adding their own ANSI.
+                    rendered = batch.removeValue(forKey: current)
+                        ?? Diagrams.terminal(b.text, width: width, color: color, theme: theme)
+                }
+            case .table: rendered = table(b.rows, maxWidth: width, color: color)
+            case .code:
+                let header = color && !b.info.isEmpty && !b.continuesPrevious
+                    ? decorate(safe(b.info), code: "2;" + accent, color: true) + "\n" : ""
+                rendered = header + safe(b.text)
+            case .plain, .html: rendered = safe(b.text)
+            case .prose: rendered = inline(b.runs, width: width, color: color)
             }
             output += rendered
         }
         return output
     }
+
     private static func decorate(_ s: String, code: String, color: Bool) -> String {
-        color ? "\u{001B}[\(code)m" + s + "\u{001B}[0m" : s
+        guard color, !code.isEmpty else { return s }
+        let start = "\u{001B}[\(code)m", end = "\u{001B}[0m"
+        // Explicit breaks can split a styled run across physical table rows.
+        let text = s.utf8.contains(10) ? s.replacingOccurrences(of: "\n", with: end + "\n" + start) : s
+        return start + text + end
     }
-    private static func table(_ rows: [[[Run]]]) -> String {
+
+    // Insert ANSI only after wrapping. A style can cross a line break and
+    // several adjacent runs may together form a single unbreakable word.
+    private static func inline(_ runs: [Run], width: Int, color: Bool, base: String = "") -> String {
+        let text = safe(runs.map(\.text).joined())
+        guard color, runs.contains(where: { !$0.style.isEmpty }) else {
+            return decorate(wrap(text, width: width), code: base, color: color)
+        }
+        var breaks = lineBreaks(text, width: width)[...]
+        var result = ""
+        var start = 0
+        for run in runs {
+            var codes = base.isEmpty ? [] : [base]
+            if run.style.contains(.bold) && base.isEmpty { codes.append("1") }
+            if run.style.contains(.italic) { codes.append("3") }
+            if run.style.contains(.code) { codes.append("35") }
+            if run.style.contains(.strike) { codes.append("9") }
+            let code = codes.joined(separator: ";")
+            let bytes = safe(run.text).utf8
+            let end = start + bytes.count
+            var cursor = bytes.startIndex
+            while let next = breaks.first, next <= end {
+                let split = bytes.index(bytes.startIndex, offsetBy: next - start)
+                result += decorate(String(decoding: bytes[cursor..<split], as: UTF8.self), code: code, color: true) + "\n"
+                cursor = split
+                breaks.removeFirst()
+            }
+            if cursor < bytes.endIndex {
+                result += decorate(String(decoding: bytes[cursor...], as: UTF8.self), code: code, color: true)
+            }
+            start = end
+        }
+        return result
+    }
+
+    private static func tableRun(_ run: Run) -> Run {
+        var run = run
+        if run.text.utf8.contains(9) {
+            run.text = run.text.replacingOccurrences(of: "\t", with: "    ")
+        }
+        guard !run.style.contains(.code), run.text.contains("<") else { return run }
+        run.text = run.text.replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression)
+        return run
+    }
+
+    private static func table(_ source: [[[Run]]], maxWidth: Int, color: Bool) -> String {
+        // Normalize once before measuring and producing either version of each cell.
+        let rows = source.map { row in row.map { $0.map(tableRun) } }
         let strings = rows.map { $0.map { safe($0.map(\.text).joined()) } }
         let count = strings.map(\.count).max() ?? 0
         guard count > 0 else { return "" }
         var widths = Array(repeating: 1, count: count)
-        for row in strings { for (i,cell) in row.enumerated() { widths[i] = max(widths[i],min(80,columns(cell))) } }
-        func rowText(_ row: [String]) -> String {
-            let lines = (0..<count).map { i in wrap(i < row.count ? row[i] : "", width: widths[i]).components(separatedBy: "\n") }
-            return (0..<(lines.map(\.count).max() ?? 0)).map { n in
-                "│ " + lines.enumerated().map { i, c in
-                    let line = n < c.count ? c[n] : ""
-                    return line + String(repeating: " ", count: max(0,widths[i]-columns(line)))
-                }.joined(separator: " │ ") + " │"
-            }.joined(separator: "\n")
+        for row in strings {
+            for (i, cell) in row.enumerated() {
+                let size = cell.utf8.contains(10)
+                    ? cell.split(separator: "\n").map { columns(String($0)) }.max() ?? 0 : columns(cell)
+                widths[i] = max(widths[i], min(80, size))
+            }
         }
-        var output = [rowText(strings[0]), "├─" + widths.map { String(repeating: "─", count: $0) }.joined(separator: "─┼─") + "─┤"]
-        output += strings.dropFirst().map(rowText)
+        // Keep one right padding space for wide glyphs even on the narrowest screens.
+        let separator = maxWidth >= 4 * count + 1 ? "│ " : "│"
+        let separatorWidth = columns(separator)
+        let available = max(0, maxWidth - (separatorWidth + 1) * count - 1)
+        var total = widths.reduce(0, +)
+        if total > available {
+            let natural = widths
+            let minima = widths.map { min($0, max(1, min(12, available / count))) }
+            let reserved = minima.reduce(0, +)
+            var remaining = max(0, available - reserved)
+            total -= reserved
+            for i in widths.indices where widths[i] > minima[i] {
+                let excess = widths[i] - minima[i]
+                let share = remaining * excess / total
+                widths[i] = minima[i] + share
+                remaining -= share
+                total -= excess
+            }
+            // Rescue short identifiers that would otherwise wrap by just a
+            // few letters. Take space only from a substantially wider column.
+            for i in widths.indices where natural[i] < 22 {
+                let deficit = natural[i] - widths[i]
+                guard (1...3).contains(deficit),
+                      let donor = widths.indices.max(by: { widths[$0] < widths[$1] }),
+                      widths[donor] >= 22, widths[donor] > natural[i] else { continue }
+                widths[donor] -= deficit
+                widths[i] += deficit
+            }
+        }
+
+        func rowText(_ index: Int) -> [String] {
+            let lines = (0..<count).map { i -> [String] in
+                let value = i < strings[index].count ? strings[index][i] : ""
+                let plain = wrap(value, width: widths[i]).components(separatedBy: "\n")
+                let rich = color && i < rows[index].count && rows[index][i].contains(where: { !$0.style.isEmpty })
+                    ? inline(rows[index][i], width: widths[i], color: true).components(separatedBy: "\n") : plain
+                return zip(plain, rich).map { raw, display in
+                    // A one-column cell can borrow its right padding for a wide grapheme.
+                    display + String(repeating: " ", count: max(0, widths[i] + 1 - columns(raw)))
+                }
+            }
+            return (0..<(lines.map(\.count).max() ?? 0)).map { n in
+                separator + lines.enumerated().map { i, c in
+                    n < c.count ? c[n] : String(repeating: " ", count: widths[i] + 1)
+                }.joined(separator: separator) + "│"
+            }
+        }
+        let rules = widths.map { String(repeating: "─", count: $0 + separatorWidth) }
+        var output = ["┌" + rules.joined(separator: "┬") + "┐"]
+        output += rowText(0)
+        output.append("├" + rules.joined(separator: "┼") + "┤")
+        let body = strings.indices.dropFirst().map(rowText)
+        let divide = body.count >= 2 && body.contains { $0.count >= 3 }
+        let divider = divide ? "├" + widths.map { String(repeating: "┄", count: $0 + separatorWidth) }.joined(separator: "┼") + "┤" : ""
+        for (i, lines) in body.enumerated() {
+            if divide && i > 0 { output.append(divider) }
+            output += lines
+        }
+        output.append("└" + rules.joined(separator: "┴") + "┘")
         return output.joined(separator: "\n")
     }
 }

@@ -11,13 +11,28 @@ import Glibc
 func width() -> Int {
     var size = winsize()
     if ioctl(STDOUT_FILENO, UInt(TIOCGWINSZ), &size) == 0, size.ws_col >= 20 { return Int(size.ws_col) }
+    if let value = ProcessInfo.processInfo.environment["COLUMNS"],
+       let columns = Int(value.trimmingCharacters(in: .whitespacesAndNewlines)),
+       (20...1000).contains(columns) { return columns }
     return 100
 }
+
+func hasWideLine(_ output: String, columns: Int) -> Bool {
+    var wide = false
+    output.enumerateLines { line, stop in
+        guard line.utf8.count > columns || line.utf8.contains(9) else { return }
+        let text = line.utf8.contains(27)
+            ? line.replacingOccurrences(of: "\u{1B}\\[[0-9;]+m", with: "", options: .regularExpression) : line
+        if TerminalRenderer.columns(text) > columns { wide = true; stop = true }
+    }
+    return wide
+}
+
 /// Spawn less in the calling terminal's process group. Foundation.Process can
 /// put its input-pipe child in a separate group where opening /dev/tty suspends
 /// it (e.g. a reader launched from a PTY). The unlinked private spool avoids
 /// leaving a copy of the document on disk after either normal exit or a signal.
-func page(_ output:String) throws {
+func page(_ output: String, columns: Int, wide: Bool) throws {
     var template=Array(URL(fileURLWithPath:NSTemporaryDirectory()).appendingPathComponent("pareo.XXXXXX").path.utf8CString)
     let fd=template.withUnsafeMutableBufferPointer {mkstemp($0.baseAddress!)}
     guard fd>=0 else {throw POSIXError(POSIXErrorCode(rawValue:errno) ?? .EIO)}
@@ -37,7 +52,12 @@ func page(_ output:String) throws {
     code=posix_spawn_file_actions_adddup2(&actions,fd,STDIN_FILENO)
     guard code==0 else{throw POSIXError(POSIXErrorCode(rawValue:code) ?? .EIO)}
     if fd != STDIN_FILENO {posix_spawn_file_actions_addclose(&actions,fd)}
-    let argumentStrings:[String]=["/usr/bin/less","-R","-S","-F","-X"]
+    let prompt = "\(columns) 列  " + (wide ? "← → 横移  " : "") + "q 退出"
+    let escaped = prompt.reduce(into: "") { result, char in
+        if "%.:\\?".contains(char) { result.append("\\") }
+        result.append(char)
+    }
+    let argumentStrings = ["/usr/bin/less", "-R", "-S", "-F", "-X", "-P" + escaped]
     var args:[UnsafeMutablePointer<CChar>?]=argumentStrings.map{str in str.withCString{strdup($0)}}+[nil]
     var env:[UnsafeMutablePointer<CChar>?]=ProcessInfo.processInfo.environment.map{pair in "\(pair.key)=\(pair.value)".withCString{strdup($0)}}+[nil]
     defer{args.forEach{free($0)};env.forEach{free($0)}}
@@ -48,7 +68,9 @@ func page(_ output:String) throws {
     var result:pid_t
     repeat{result=waitpid(pid,&status,0)}while result<0 && errno==EINTR
     if result<0 {throw POSIXError(POSIXErrorCode(rawValue:errno) ?? .EIO)}
-    if status != 0 { throw TerminalOptions.ArgumentError.invalid("pager closed with status \(status)") }
+    let signal = status & 0x7f
+    let exitCode = signal == 0 ? (status >> 8) & 0xff : 128 + signal
+    if exitCode != 0 { throw TerminalOptions.ArgumentError.invalid("pager closed with status \(exitCode)") }
 }
 func run() throws {
     let options = try TerminalOptions.parse(Array(CommandLine.arguments.dropFirst()))
@@ -79,25 +101,26 @@ func run() throws {
     } else { document = try Reader.read(URL(fileURLWithPath: input), force: options.force) }
     let parsed = ProcessInfo.processInfo.systemUptime
     let tty = isatty(STDOUT_FILENO) == 1
+    let noColorEnv = !(ProcessInfo.processInfo.environment["NO_COLOR"]?.isEmpty ?? true)
+    let color = tty && !options.noColor && !noColorEnv
     let columns=options.width ?? width()
     var nativeGraphics:((String)->String?)? = nil
     #if os(macOS)
-    if options.graphics && tty && !options.noColor && ProcessInfo.processInfo.environment["NO_COLOR"] == nil &&
-       TerminalCapabilities.supportsKittyGraphics(.current()) {
+    if options.graphics && color && TerminalCapabilities.supportsKittyGraphics(.current()) {
         nativeGraphics = { source in
             let review=Diagrams.review(source)
             guard !review.structuralLoss else{return nil}
             let plan=Diagrams.layout(source,width:Double(columns*8),measure:MermaidRenderer.textMeasurer)
             guard let png=MermaidRenderer.pngData(source:plan.source,theme:DiagramTheme(prefersDark:options.theme != .light)),
                   png.count<=16*1024*1024 else{return nil}
-            return KittyGraphics.encode(pngData:png) + "\n" + TerminalRenderer.safe(review.messages.joined(separator:"\n"))
+            return KittyGraphics.encode(pngData:png)
         }
     }
     #endif
     if options.graphics && nativeGraphics == nil {
         FileHandle.standardError.write(Data("pareo: native graphics unavailable; using text/source.\n".utf8))
     }
-    let output = TerminalRenderer.render(document, width: columns, color: tty && !options.noColor && ProcessInfo.processInfo.environment["NO_COLOR"] == nil, theme: options.theme, diagramRenderer:nativeGraphics)
+    let output = TerminalRenderer.render(document, width: columns, color: color, theme: options.theme, diagramRenderer:nativeGraphics)
     if options.metrics {
         let finished = ProcessInfo.processInfo.systemUptime
         let record: [String:Any] = ["bytes":document.byteCount,"blocks":document.blocks.count,
@@ -107,10 +130,11 @@ func run() throws {
         }
     }
     if tty && !options.printOnly && nativeGraphics == nil && FileManager.default.isExecutableFile(atPath: "/usr/bin/less") {
-        try page(output)
+        let viewport = options.width == nil ? columns : width()
+        try page(output, columns: columns, wide: hasWideLine(output, columns: viewport))
     } else { print(output) }
 }
 do { try run() } catch {
-    FileHandle.standardError.write(Data(("pareo: " + error.localizedDescription + "\n").utf8))
+    FileHandle.standardError.write(Data(("pareo: " + TerminalRenderer.safe(error.localizedDescription) + "\n").utf8))
     exit(2)
 }
