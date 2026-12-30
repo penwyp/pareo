@@ -52,7 +52,7 @@ struct AppE2ETests {
     }
 
     @MainActor private final class Size: ObservableObject {
-        @Published var value = CGSize(width: 1120, height: 800)
+        @Published var value = CGSize(width: 1280, height: 840)
     }
 
     private struct WindowContent<Content: View>: View {
@@ -84,7 +84,7 @@ struct AppE2ETests {
             model = ReaderModel(defaults: defaults, cache: cache)
             board = NSPasteboard(name: NSPasteboard.Name(suite))
             window = NSWindow(contentRect: CGRect(origin: .zero, size: size.value),
-                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+                              styleMask: [.titled, .resizable, .closable, .miniaturizable], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             try write("guide.md", guide)
             try write("sibling.md", "# Sibling\n\n正文\n\n## Target\n\n目标" + tail)
@@ -152,11 +152,11 @@ struct AppE2ETests {
 
         // SwiftUI's accessibility hit testing can return rows from the reader
         // behind the drawer. Send a real click to the filtered list instead.
-        func clickFirstDrawerRow() async throws {
+        func clickDrawerRow(_ index: Int) async throws {
             try await settle()
             let scrolls = views(NSScrollView.self).map { $0.convert($0.bounds, to: nil) }
             let list = try #require(scrolls.first { $0.midX < 248 && $0.width > 150 && $0.height > 200 })
-            let location = CGPoint(x: list.midX, y: list.maxY - 16)
+            let location = CGPoint(x: list.midX, y: list.maxY - 16 - CGFloat(index) * 31)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let mouse: NSEvent? = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
                     timestamp: 0, windowNumber: window.windowNumber, context: nil,
@@ -235,28 +235,29 @@ struct AppE2ETests {
         try await f.snapshot("welcome")
         #expect(f.element("welcome.open") != nil)
         #expect(!model.canGoBack && !model.canGoForward)
-        let store = RecentDocumentsStore(defaults: model.defaults)
-        for i in 0...13 { store.add(f.root.appendingPathComponent("\(i).md")) }
+        let store = model.coordinator.recents
+        for i in 0...103 { store.add(f.root.appendingPathComponent("\(i).md")) }
         store.add(f.sibling)
         store.add(f.main)
         store.add(f.sibling)
         let restored = ReaderModel(defaults: model.defaults, cache: model.cache)
-        #expect(restored.recentDocuments.count == 12)
+        #expect(restored.recentDocuments.count == 100)
         #expect(restored.recentDocuments.prefix(2).map(\.url) == [f.sibling, f.main])
-        #expect(Set(restored.recentDocuments).count == 12)
-        f.mount(ReaderWindow(model: restored))
+        #expect(Set(restored.recentDocuments.map(\.url)).count == 100)
         try await f.snapshot("recents")
-        restored.removeRecent(try #require(restored.recentDocuments.first))
-        #expect(store.documents.count == 11 && store.documents.first?.url == f.main)
-        restored.clearRecents()
+        #expect(f.element("welcome.resume") != nil)
+        #expect(f.element("recent.guide.md") != nil)
+        #expect(f.element("recent.101.md") == nil)
+        model.removeRecent(try #require(model.recentDocuments.first))
+        #expect(store.documents.count == 99 && store.documents.first?.url == f.main)
+        model.clearRecents()
         #expect(store.documents.isEmpty)
-        f.mount(ReaderWindow(model: model))
         let remote = try #require(URL(string: "https://example.org/demo.md"))
         #expect(!model.handleDroppedURLs([remote]))
         #expect(model.handleDroppedURLs([remote, f.main]))
         try await f.loaded(f.main)
         #expect(model.subtitle == (f.root.path as NSString).abbreviatingWithTildeInPath)
-        #expect(model.toast == nil)
+        #expect(model.toast?.message.contains("已跳过") == true)
         model.copyFilePath(to: f.board)
         if let board = f.board { #expect(board.string(forType: .string) == f.main.path) }
         let guide = try #require(model.document)
@@ -284,7 +285,7 @@ struct AppE2ETests {
         #expect(model.anchor == target && model.canGoBack && !model.canGoForward)
         model.back()
         try await f.loaded(f.main)
-        #expect(model.anchor == original && !model.canGoBack && model.canGoForward)
+        #expect(model.anchor == original && model.canGoBack && model.canGoForward)
         model.forward()
         try await f.loaded(f.sibling)
         #expect(model.anchor == target && !model.canGoForward)
@@ -303,7 +304,7 @@ struct AppE2ETests {
         #expect(store.documents.isEmpty)
     }
 
-    @Test func typoraSidebarOutlineFilesAndNarrowDrawer() async throws {
+    @Test func sidebarSourcesAndNarrowDrawer() async throws {
         let f = try Fixture(), model = f.model
         defer { f.close() }
         for name in ["node_modules/skip.md", ".git/skip.md", ".build/skip.md", ".other/skip.md",
@@ -312,113 +313,218 @@ struct AppE2ETests {
             try f.write(name, "没有标题的文档")
         }
         try await f.open()
-        try await Self.wait("扫描同目录") { model.siblingFiles.count == 10 }
-        #expect(Set(model.siblingFiles.map(\.icon)).count == 3)
-        #expect(model.siblingFiles.allSatisfy { !$0.relativePath.contains("skip") && !$0.relativePath.contains("deep") })
+        #expect(!model.showSidebar && model.sidebarWidth == 236)
+        #expect(model.coordinator.workspace.roots.isEmpty)
+        #expect(model.coordinator.workspace.add(f.root))
+        let files = await WorkspaceScanner.scan(f.root)
+        #expect(files.count == 11 && Set(files.map(\.icon)).count == 3)
+        #expect(files.allSatisfy { !$0.relativePath.contains("skip") })
+        #expect(files.contains { $0.relativePath == "a/b/deep.txt" })
+        model.selectSidebar(.outline)
         let document = try #require(model.document)
         #expect(document.headings.map(\.level) == [1, 2, 3, 2, 2, 2, 2])
         let section = document.headings[2]
-        model.outlineFilter = "细节"
-        try await f.snapshot("outline-filter")
-        #expect(f.element("outline.\(document.headings[0].id)") == nil)
+        try await f.snapshot("outline")
+        #expect(f.element("outline.\(document.headings[0].id)") != nil)
+        let menu = try #require(f.views(NSPopUpButton.self).first { $0.identifier?.rawValue == "sidebar.source" })
+        #expect(menu.itemArray.dropFirst().map(\.title) == ["目录", "文件", "历史"])
         try await f.press("outline.\(section.id)")
         #expect(model.position.active == section.id && model.position.activeHeadingTitle == section.text)
         let index = try #require(document.blocks.firstIndex(of: section))
         #expect(abs(model.position.progress - Double(index) / Double(document.blocks.count - 1)) < 0.001)
-        #expect(f.element("status.chapter") != nil)
-        model.outlineFilter = ""
+        #expect(f.element("status.chapter") == nil)
         let graph = try #require(model.diagrams.first)
-        try await f.press("diagram.jump.\(graph.id)")
-        #expect(model.anchor == graph.id)
-        try await f.press("sidebar.files")
-        #expect(model.sidebarTab == .files)
-        #expect(f.element("file.guide.md") != nil && f.element("file.a/guide.md") != nil)
+        let state = model.diagramState(for: graph)
+        model.pin(graph)
+        let revision = model.revision
+        for source in [SidebarSource.files, .history, .folderSearch, .outline] {
+            if let item = menu.itemArray.dropFirst().first(where: { $0.title == source.rawValue }) {
+                menu.menu?.performActionForItem(at: menu.index(of: item))
+            } else { model.selectSidebar(source) }
+            try await f.settle()
+            #expect(model.sidebarSource == source && model.openURL == f.main)
+            #expect(menu.itemArray.dropFirst().filter { $0.state == .on }.map(\.title) ==
+                    (source == .folderSearch ? [] : [source.rawValue]))
+            #expect(model.revision == revision && model.anchor == section.id)
+            #expect(model.pinnedBlockID == graph.id && model.diagramState(for: graph) === state)
+        }
+        model.pin(nil)
+        model.selectSidebar(.folderSearch)
+        _ = try await f.input("folder.input", text: "没有标题的文档")
+        try await Self.wait("文件夹查找") { f.element("folder.result.0") != nil }
+        try await f.snapshot("folder-search")
+        try await f.press("folder.result.0")
+        try await Self.wait("文件夹查找结果跳转") { model.folderHit?.query == "没有标题的文档" }
+        #expect(model.anchor == model.folderHit?.id)
+        try await f.press("folder.clear")
+        #expect(model.folderHit == nil)
+        model.back()
+        try await f.loaded(f.main)
+        model.selectSidebar(.files)
+        try await Self.wait("授权根目录") { f.element("file.guide.md") != nil }
+        try await f.press("folder.a")
+        try await Self.wait("展开目录") { f.element("file.a/guide.md") != nil }
         model.fileFilter = "story"
         try await f.snapshot("files")
         #expect(f.element("file.sibling.md") == nil)
         try await f.press("file.story.txt")
         try await f.loaded(f.root.appendingPathComponent("story.txt"))
         #expect(model.canGoBack && model.document?.headings.isEmpty == true)
-        try await f.press("sidebar.outline")
-        #expect(model.sidebarTab == .outline)
+        model.selectSidebar(.outline)
+        #expect(model.sidebarSource == .outline)
         try await f.snapshot("empty-outline")
         #expect(f.element("outline.empty") != nil)
         model.back()
         try await f.loaded(f.main)
         model.toggleOutline()
-        #expect(!model.showOutline)
+        #expect(!model.showSidebar)
         try await f.resize(780)
         model.toggleOutline()
         try await f.snapshot("drawer")
-        #expect(f.element("reader.drawer") != nil && !model.showOutline)
-        model.outlineFilter = "细节"
-        try await f.clickFirstDrawerRow()
-        #expect(model.anchor == section.id && !model.showOutline)
+        #expect(f.element("reader.drawer") != nil && !model.showSidebar)
+        try await f.clickDrawerRow(2)
+        #expect(model.anchor == section.id && !model.showSidebar)
         try await f.settle()
         #expect(f.element("reader.drawer") == nil)
         model.selectSidebar(.files)
         model.fileFilter = "sibling"
         try await f.snapshot("drawer-files")
-        try await f.clickFirstDrawerRow()
+        try await f.clickDrawerRow(0)
         try await f.loaded(f.sibling)
         try await f.resize(980)
-        #expect(!model.showOutline && !model.defaults.bool(forKey: "pareo.outline"))
+        #expect(!model.showSidebar && !model.defaults.bool(forKey: "pareo.outline"))
         let restored = ReaderModel(defaults: model.defaults, cache: model.cache)
-        #expect(!restored.showOutline)
+        #expect(!restored.showSidebar)
         for i in 0..<205 { try f.write("cap/\(i).md", "") }
         let capped = await WorkspaceScanner.scan(f.root.appendingPathComponent("cap", isDirectory: true))
-        #expect(capped.count == 200)
+        #expect(capped.count == 205)
     }
 
-    @Test func quickSwitcherCommandPalette() async throws {
+    @Test func folderSearchRevealsLineInsideLongLogBlock() async throws {
+        let f = try Fixture(), model = f.model
+        defer { f.close() }
+        let lines = (1...200).map { $0 == 155 ? "target event" : "log line \($0)" }
+        let log = try f.write("server.log", lines.joined(separator: "\r\n"))
+        model.coordinator.workspace.add(f.root)
+        model.selectSidebar(.folderSearch)
+        _ = try await f.input("folder.input", text: "target event")
+        try await f.press("folder.result.0")
+        try await f.loaded(log)
+        try await f.settle()
+        #expect(model.folderHit?.line == 155 && model.document?.blocks.count == 1)
+        let marker = try #require(f.views(LineTarget.Marker.self).first)
+        let scroll = try #require(marker.enclosingScrollView)
+        try await Self.wait("长日志命中行可见") {
+            scroll.contentView.bounds.minY > 1000 && marker.visibleRect.height > 0
+        }
+        try await Self.wait("空窗打开后仍保留查询结果") { f.element("folder.result.0") != nil }
+        let field = try #require(f.views(ReaderTextField.self).first { $0.identifier?.rawValue == "folder.input" })
+        #expect(field.stringValue == "target event")
+        try await f.snapshot("folder-log-line")
+    }
+
+    @Test func quickOpenFilesOnlyAndFocusMode() async throws {
         let f = try Fixture(), model = f.model
         defer { f.close() }
         try await f.open()
-        try await Self.wait("文件索引") { model.siblingFiles.count == 2 }
-        for (query, category) in [("流程", "标题"), ("middle", "图形"), ("SIBLING", "文件"),
-                                  ("最近", "最近"), ("暖纸", "外观"), ("字号", "外观")] {
-            #expect(model.switcherItems(matching: query).contains { $0.category == category })
-        }
-        func show(_ text: String) async throws -> NSTextView {
-            model.commandPalette = true
-            return try await f.input("quick.input", text: text)
-        }
-        func run(_ text: String) async throws {
-            let editor = try await show(text)
-            editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-            try await Self.wait("执行 \(text)") { !model.commandPalette }
-            try await f.settle()
-        }
-        let editor = try await show("标题")
-        try await f.snapshot("switcher")
-        for key in [#selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)),
-                    #selector(NSResponder.moveDown(_:))] {
-            editor.doCommand(by: key)
-            try await f.settle()
-        }
-        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-        try await Self.wait("定位标题") { model.position.activeHeadingTitle == "流程" && !model.commandPalette }
-        try await run("middle")
-        #expect(model.anchor == model.diagrams.first?.id)
-        try await run("暖纸")
-        #expect(model.defaults.string(forKey: "pareo.paper") == Paper.warm.rawValue)
-        try await run("放大字号")
-        #expect(model.defaults.double(forKey: "pareo.font") == 17)
-        try await run("重置字号")
-        #expect(model.defaults.double(forKey: "pareo.font") == 16)
-        try await run("紧凑")
-        #expect(model.defaults.double(forKey: "pareo.width") == 760)
-        let empty = try await show("does-not-exist-123")
+        let commands = model.coordinator.commands
+        #expect(commands.label(for: .quickOpen) == "⌘K")
+        #expect(commands.shortcut(for: .quickOpen) != KeyboardShortcut("p"))
+        let anchor = model.anchor
+        model.commandPalette = true
+        let empty = try await f.input("quick.input", text: "sibling")
+        try await Self.wait("未授权目录不可搜索") { f.element("quick.empty") != nil }
+        try await f.snapshot("quick-empty")
         empty.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-        #expect(model.commandPalette)
+        #expect(model.commandPalette && model.anchor == anchor && !model.canGoBack)
         empty.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
         try await Self.wait("退出面板") { !model.commandPalette }
+        model.coordinator.workspace.add(f.root)
         try await f.settle()
-        try await run("sibling.md")
+        model.commandPalette = true
+        let editor = try await f.input("quick.input", text: "sblng")
+        try await Self.wait("模糊匹配") { f.element("quick.item.0") != nil }
+        try await f.snapshot("quick")
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        try await Self.wait("打开文件") { !model.commandPalette && model.openURL == f.sibling }
         try await f.loaded(f.sibling)
-        _ = try await show("最近")
-        try await f.press("quick.item.1")
-        try await f.loaded(f.main)
+        try await f.settle()
+        model.commandPalette = true
+        let recent = try await f.input("quick.input", text: "")
+        try await Self.wait("空查询返回最近文件") { f.element("quick.item.1") != nil }
+        for key in [#selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:))] {
+            recent.doCommand(by: key)
+            try await f.settle()
+        }
+        recent.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        try await Self.wait("键盘选择") { !model.commandPalette && model.openURL == f.main }
+        model.selectSidebar(.history)
+        model.sidebarWidth = 300
+        model.toggleFocusMode()
+        #expect(!model.sidebarVisible && model.isFocusMode)
+        try await f.snapshot("focus")
+        model.handleEscape()
+        #expect(!model.isFocusMode && model.showSidebar && model.sidebarSource == .history && model.sidebarWidth == 300)
+        #expect(model.preferences.defaultSidebar == .hidden)
+        f.size.value.height = 420
+        try await f.resize(560)
+        try await f.snapshot("minimum")
+        #expect(!model.sidebarVisible && model.showSidebar)
+        #expect(f.window.contentView?.bounds.size == CGSize(width: 560, height: 420))
+        var newTab: ReaderModel?
+        let coordinator = model.coordinator
+        coordinator.presentWindow = { [weak coordinator] id in newTab = coordinator?.session(for: id) }
+        defer { coordinator.presentWindow = nil }
+        model.commandPalette = true
+        _ = try await f.input("quick.input", text: "sibling")
+        try await Self.wait("最小窗口的快速打开") { f.element("quick.item.0") != nil }
+        let field = try #require(f.views(ReaderTextField.self).first { $0.identifier?.rawValue == "quick.input" })
+        let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: f.window.windowNumber, context: nil, characters: "\r",
+            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        #expect(field.performKeyEquivalent(with: key))
+        try await Self.wait("快速打开到新标签") { newTab?.openURL == f.sibling && !model.commandPalette }
+        #expect(model.openURL == f.main && newTab?.tabParent === f.window)
+    }
+
+    @Test func nativeTabsAndWindowDispatch() async throws {
+        let f = try Fixture(), model = f.model
+        defer { f.close() }
+        try await f.open()
+        let app = model.coordinator
+        let other = try f.write("third.md", "# Third" + Self.tail)
+        let revision = model.revision
+        let previous = model.anchor
+        let enabled = NSWindow.allowsAutomaticWindowTabbing
+        NSWindow.allowsAutomaticWindowTabbing = true
+        defer {
+            for reader in app.openSessions where reader !== model { reader.window?.close() }
+            NSWindow.allowsAutomaticWindowTabbing = enabled
+        }
+        try #require(model.handleDroppedURLs([f.sibling, other]))
+        try await Self.wait("多文件标签载入") {
+            app.openSessions.count == 3 && app.openSessions.allSatisfy { $0.window != nil && $0.document != nil }
+        }
+        try await f.settle()
+        #expect(model.anchor == previous && model.revision == revision)
+        #expect(app.openSessions.allSatisfy { $0.window?.representedURL == $0.openURL })
+        #expect(f.window.tabbedWindows?.count == 3)
+        let tab = try #require(app.existingSession(for: f.sibling))
+        let section = try #require(tab.document?.headings.last?.id)
+        tab.navigate(section)
+        tab.window?.close()
+        try await Self.wait("已关闭标签入栈") { !app.closedTabs.isEmpty && app.openSessions.count == 2 }
+        app.reopenClosedTab(from: model)
+        try await Self.wait("标签页恢复文档与位置") {
+            app.existingSession(for: f.sibling)?.anchor == section && app.closedTabs.isEmpty
+        }
+        app.preferences.multipleFileBehavior = .windows
+        let separate = try f.write("separate.md", "# Separate")
+        try #require(model.handleDroppedURLs([separate]))
+        try await Self.wait("独立窗口载入") { app.existingSession(for: separate)?.document != nil }
+        try await f.settle()
+        let separateWindow = try #require(app.existingSession(for: separate)?.window)
+        #expect(separateWindow !== f.window && separateWindow.tabbedWindows?.contains(f.window) != true)
     }
 
     private static var chain: String {
@@ -447,7 +553,7 @@ struct AppE2ETests {
         ```
         """ + Self.tail
         try f.write("guide.md", source)
-        model.defaults.set(DiagramLayoutMode.author.rawValue, forKey: "pareo.diagramLayout")
+        model.preferences.diagramLayout = .author
         try await f.open()
         model.beginSearch()
         let editor = try await f.input("search.input", text: "needle")
@@ -536,15 +642,29 @@ struct AppE2ETests {
         try await Self.wait("内联画布") { canvas() != nil }
         try mouse(try #require(canvas()), node: "B")
         #expect(shared.selectedNode == "B")
+        try await f.press("diagram.pin")
+        try await Self.wait("固定图节点关系") { canvas(true)?.selected == "B" }
         try await f.press("diagram.up.A")
         #expect(shared.selectedNode == "A")
         try await f.press("diagram.down.B")
         #expect(shared.selectedNode == "B")
         try await f.snapshot("trace")
+        try await f.press("diagram.unpin")
         try mouse(try #require(canvas()))
         #expect(shared.selectedNode == nil)
-        try await f.press("diagram.layout")
+        // Layout is now a menu action rather than a permanent inline button.
+        try await f.press("diagram.expand")
+        try await Self.wait("独立查看") {
+            f.window.attachedSheet == nil && DiagramWindowController.active(for: model) != nil
+        }
+        let viewer = try #require(DiagramWindowController.active(for: model))
+        try await Self.wait("图形布局入口") { viewer.presentation.result?.data != nil }
+        let viewerWindow = try #require(viewer.window)
+        #expect(ReaderAccessibility.element("diagram.layout", in: viewerWindow) != nil)
+        viewer.presentation.toggleAutomatic()
         #expect(shared.automatic == false)
+        viewer.close()
+        try await f.settle()
         try mouse(try #require(canvas()), node: "B")
         try await f.press("diagram.pin")
         #expect(model.pinnedBlockID == graph.id)
@@ -568,21 +688,28 @@ struct AppE2ETests {
         try await Self.wait("从固定图追踪") { inline.selected == "A" }
         try mouse(inline, node: "C")
         try await Self.wait("从内联图追踪") { pinned.selected == "C" }
-        try await f.resize(760)
+        model.selectSidebar(.outline)
+        f.size.value.height = 640
+        try await f.resize(840)
         try await Self.wait("上下分栏") {
             guard let top = canvas(), let bottom = canvas(true) else { return false }
             return top.selected == "C" && bottom.selected == "C" &&
                 top.convert(top.visibleRect, to: nil).minY >= bottom.convert(bottom.visibleRect, to: nil).maxY
         }
         try await f.snapshot("pin-narrow")
-        try await f.press("diagram.source")
-        #expect(shared.showSource && f.views(DiagramCanvasView.self).isEmpty)
-        try await f.press("diagram.source")
+        model.performDiagramAction(.diagramSource)
+        try await Self.wait("图形源码") { shared.showSource && f.views(DiagramCanvasView.self).isEmpty }
+        model.performDiagramAction(.diagramSource)
         try await Self.wait("显示图形") { canvas() != nil && canvas(true) != nil }
-        try await f.press("diagram.pin")
-        #expect(model.pinned == nil && model.pinnedBlockID == nil)
+        model.toggleOutline()
+        f.size.value.height = 840
+        try await f.resize(1280)
+        try await Self.wait("恢复并排") { canvas(true)?.selected == "C" && f.element("diagram.clear") != nil }
         try await f.press("diagram.clear")
         #expect(shared.selectedNode == nil)
+        try await f.press("diagram.unpin")
+        #expect(model.pinned == nil && model.pinnedBlockID == nil)
+        try await f.resize(760)
 
         // A wide authored chain has a real horizontal scroll range at 100%.
         let presentation = DiagramPresentation(cache: model.cache, automatic: false, shared: shared)
@@ -596,11 +723,20 @@ struct AppE2ETests {
         let long = try #require(canvas())
         try mouse(long, drag: -40)
         #expect(long.visibleRect.minX > 0 && presentation.selectedNode == nil)
-        try mouse(long, clicks: 2)
+        presentation.toggleActualSize()
         #expect(presentation.fitting && presentation.scale < 1)
         try await f.settle()
-        try mouse(long, clicks: 2)
+        presentation.toggleActualSize()
         #expect(!presentation.fitting && presentation.scale == 1)
+        try mouse(long, clicks: 2)
+        try await Self.wait("双击打开独立图窗") { presentation.expanded && NSApp.windows.contains {
+            $0.windowController is DiagramWindowController && $0.isVisible
+        } }
+        let doubleClickViewer = try #require(NSApp.windows.first {
+            $0.isVisible && $0.windowController is DiagramWindowController
+        })
+        doubleClickViewer.close()
+        try await f.settle()
         try await f.press("copy.diagram")
         if let board = f.board {
             #expect(board.string(forType: .string) == Self.chain)
@@ -608,18 +744,21 @@ struct AppE2ETests {
         }
         #expect(presentation.copy(Self.chain, to: f.board).string(forType: .string) == Self.chain)
         try await f.press("diagram.expand")
-        let sheet = try await f.sheet("diagram.close")
-        #expect(presentation.expanded)
-        if f.window.attachedSheet != nil {
-            #expect(ReaderCommands.commandTarget(model, window: f.window) == nil)
-            #expect(ReaderCommands.commandTarget(model, window: sheet) == nil)
-        }
-        try await f.snapshot("detail", window: sheet)
+        try await Self.wait("展开图窗") { presentation.expanded && NSApp.windows.contains {
+            $0.isVisible && $0.windowController is DiagramWindowController
+        } }
+        let detailWindow = try #require(NSApp.windows.first {
+            $0.isVisible && $0.windowController is DiagramWindowController
+        })
+        #expect(detailWindow.tabbingMode == .disallowed && f.window.attachedSheet == nil)
+        #expect(ReaderCommands.commandTarget(model, window: detailWindow) == nil)
+        #expect(ReaderCommands.commandTarget(model, window: f.window) === model)
+        try await f.snapshot("detail", window: detailWindow)
         let esc = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-            timestamp: 0, windowNumber: sheet.windowNumber, context: nil, characters: "\u{1b}",
+            timestamp: 0, windowNumber: detailWindow.windowNumber, context: nil, characters: "\u{1b}",
             charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
-        #expect(sheet.performKeyEquivalent(with: esc))
-        try await Self.wait("退出全屏") { !presentation.expanded && f.window.attachedSheet == nil }
+        #expect(detailWindow.performKeyEquivalent(with: esc))
+        try await Self.wait("退出图窗") { !presentation.expanded && !detailWindow.isVisible }
         #expect(ReaderCommands.commandTarget(model, window: f.window) === model)
     }
 
@@ -667,18 +806,18 @@ struct AppE2ETests {
         let continuous = Reader.parse(String(repeating: "a", count: 1_100_000) + "末尾", kind: .plain)
         let largeStats = await DocumentStats.measure(continuous)
         #expect(largeStats.wordCount == 3 && largeStats.characterCount == 1_100_002)
-        #expect(f.element("status.stats") != nil)
+        #expect(f.element("status.stats") == nil)
         func view(_ block: Block, _ query: String = "", _ hit: Int? = nil) -> BlockView {
             BlockView(block: block, document: doc, size: 16, paper: .white, query: query, currentHit: hit,
                       cache: model.cache, board: f.board)
         }
         let h1 = view(try #require(doc.headings.first))
-        #expect(doc.headings.map { view($0).headingSize } == [28, 23, 19.5, 17.5, 16, 16])
+        #expect(doc.headings.map { view($0).headingSize } == [30, 23, 19, 17, 16, 16])
         let rich = h1.attributed(h1.block.runs, baseSize: h1.headingSize, baseWeight: .semibold)
-        let heading = Font.system(size: 28, weight: .semibold)
+        let heading = Font.system(size: 30, weight: .semibold, design: .default)
         #expect(rich.runs.first?.font == heading && rich.runs.last?.font == heading.italic())
         let body = h1.attributed([Run("正文 Bold", style: .bold)])
-        #expect(body.runs.first?.font == Font.system(size: 16, weight: .bold))
+        #expect(body.runs.first?.font == Font.system(size: 16, weight: .bold, design: .default))
         #expect(h1.splitListMarker([Run("1. 标题")]) == nil)
         let lists = doc.blocks.filter { $0.kind == .list }
         try #require(lists.count == 3)
@@ -688,16 +827,19 @@ struct AppE2ETests {
         let split = try #require(index.splitListMarker(lists[2].runs))
         #expect(split.marker == "1. " && split.bodyHit == 1 && split.markerHit == nil)
         let colors = index.listText(split).body.runs.compactMap(\.backgroundColor)
-        #expect(colors == [Color.yellow.opacity(0.42), Color.orange.opacity(0.46)])
+        #expect(colors == [Paper.white.searchNormal, Paper.white.searchCurrent])
         let prefix = view(lists[2], "1", 0)
         #expect(prefix.splitListMarker(lists[2].runs)?.markerHit == 0)
         let across = view(lists[2], ". 第", 0)
         let marked = across.listText(try #require(across.splitListMarker(lists[2].runs)))
         #expect(marked.marker.runs.last?.backgroundColor == marked.body.runs.first?.backgroundColor)
-        #expect(marked.body.runs.first?.backgroundColor == Color.orange.opacity(0.46))
+        #expect(marked.body.runs.first?.backgroundColor == Paper.white.searchCurrent)
+        let appearance = f.window.effectiveAppearance.name
         for paper in Paper.allCases {
-            model.defaults.set(paper.rawValue, forKey: "pareo.paper")
+            model.paperOverride = paper
             try await f.snapshot("paper-\(paper.rawValue)")
+            #expect(f.window.effectiveAppearance.name == appearance)
+            #expect(model.preferences.defaultPaper == .system)
         }
         #expect(f.element("image.missing") != nil)
         try await f.press("image.preview")
@@ -705,11 +847,11 @@ struct AppE2ETests {
         try await f.snapshot("image-preview", window: preview)
         #expect(ReaderAccessibility.press("image.close", in: preview))
         model.changeFont(30)
-        #expect(model.defaults.double(forKey: "pareo.font") == 26)
+        #expect(model.effectiveFontSize == 30)
         model.changeFont(-30)
-        #expect(model.defaults.double(forKey: "pareo.font") == 12)
+        #expect(model.effectiveFontSize == 12)
         model.resetFont()
-        #expect(model.defaults.double(forKey: "pareo.font") == 16)
+        #expect(model.effectiveFontSize == 16)
         let code = view(try #require(doc.blocks.first { $0.kind == .code }))
         let feedback = CopyFeedback()
         f.mount(CopyButton(text: code.completeCode, title: "复制代码", board: f.board, feedback: feedback)
@@ -726,7 +868,9 @@ struct AppE2ETests {
         let state = DiagramPresentation(cache: model.cache)
         f.mount(DiagramCard(source: "flowchart LR\nA --> B", state: state, paper: .white).environment(\.colorScheme, .dark))
         for palette in DiagramPalette.allCases {
-            model.defaults.set(palette.rawValue, forKey: "pareo.diagramPalette")
+            model.preferences.diagramPalette = palette
+            f.mount(DiagramCard(source: "flowchart TD\nA --> B", state: state, paper: .white,
+                                options: model.effectiveDiagramOptions).environment(\.colorScheme, .dark))
             try await Self.wait(palette.title) { state.requested?.palette == palette && state.result?.data != nil }
             #expect(state.requested?.dark == false)
             try await f.snapshot("palette-\(palette.rawValue)")
@@ -753,7 +897,7 @@ struct AppE2ETests {
             #expect(model.document?.headings.first?.text == label)
             #expect(model.anchor == graph.id && model.pinnedBlockID == graph.id)
             #expect(model.diagramState(for: graph) === shared)
-            #expect(model.toast?.message == "文件已更新")
+            #expect(model.reloadNotice?.message == "外部修改已重新读取")
         }
         try await edit("原地保存", atomic: false)
         try await edit("原子替换", atomic: true)
@@ -818,31 +962,42 @@ struct AppE2ETests {
     @Test func appearancePopoverSettingsCacheAndE2ERunner() async throws {
         let f = try Fixture(), model = f.model
         defer { f.close() }
-        #expect(model.fontSize == 16)
-        f.mount(AppearancePopover())
+        let other = ReaderModel(coordinator: model.coordinator)
+        #expect(model.effectiveFontSize == 16)
+        f.mount(AppearancePopover(model: model))
         try await f.press("paper.暖纸")
-        #expect(model.defaults.string(forKey: "pareo.paper") == Paper.warm.rawValue)
+        #expect(model.effectivePaper == .warm && other.effectivePaper == .system)
         try await f.press("font.increase")
-        #expect(model.fontSize == 17)
-        #expect(model.defaults.double(forKey: "pareo.font") == 17)
+        #expect(model.effectiveFontSize == 17 && other.effectiveFontSize == 16)
         try await f.press("font.decrease")
-        #expect(model.defaults.double(forKey: "pareo.font") == 16)
+        #expect(model.effectiveFontSize == 16)
         try await f.press("font.decrease")
-        try await f.press("font.reset")
-        #expect(model.defaults.double(forKey: "pareo.font") == 16)
+        let widths = try #require(f.views(NSSegmentedControl.self).first)
+        #expect(widths.segmentCount == 3 && widths.selectedSegment == 0)
+        widths.selectedSegment = 1
+        #expect(widths.sendAction(widths.action, to: widths.target))
+        #expect(model.effectiveColumnWidth == .technical && other.effectiveColumnWidth == .reading)
         try await f.snapshot("appearance")
+        try await f.press("appearance.reset")
+        #expect(!model.hasAppearanceOverride && model.effectiveFontSize == 16)
         let disk = model.cache
         let before = await disk.stats()
         #expect(before.count == 0 && before.bytes == 0)
         _ = await disk.render("flowchart TD\nA --> B", dark: false)
         let cached = await disk.stats()
         #expect(cached.count == 1 && cached.bytes > 100)
-        f.mount(ReaderSettings(cache: disk))
+        model.coordinator.settingsPane = .storage
+        f.mount(ReaderSettings(coordinator: model.coordinator))
         try await f.snapshot("settings")
         #expect(f.element("settings.cache") != nil)
         try await f.press("settings.clear")
         let cleared = await disk.stats()
         #expect(cleared.count == 0 && cleared.bytes == 0)
+        model.coordinator.settingsPane = .reading
+        model.preferences.defaultPaper = .warm
+        try await f.snapshot("settings-reading")
+        #expect(f.element("settings.preview") != nil)
+        model.preferences.defaultPaper = .system
         #expect(PareoApp.launchURL(["-ApplePersistenceIgnoreState", "YES", "--", f.main.path]) == f.main)
         #expect(PareoApp.launchURL(["-psn_0_123", f.sibling.path]) == f.sibling)
         #expect(PareoApp.launchURL(["-AppleLanguages", "(zh-Hans)", "--"]) == nil)

@@ -2,9 +2,6 @@ import Foundation
 import Markdown
 import cmark_gfm
 import cmark_gfm_extensions
-#if canImport(CoreFoundation)
-import CoreFoundation
-#endif
 
 public enum DocumentError: Error, LocalizedError {
     case notRegularFile, binary
@@ -28,6 +25,13 @@ public struct Run: Sendable, Hashable {
     public var text: String
     public var style: TextStyle
     public var link: String?
+    // Kept until chunking: a GFM soft break renders as a space but advances the source.
+    fileprivate var softBreak = false
+    fileprivate static func softBreak(style: TextStyle, link: String?) -> Self {
+        var run = Run(" ", style: style, link: link)
+        run.softBreak = true
+        return run
+    }
     public init(_ text: String, style: TextStyle = [], link: String? = nil) {
         self.text = text; self.style = style; self.link = link
     }
@@ -37,6 +41,7 @@ public struct Block: Identifiable, Sendable, Hashable {
     public var id: String
     public var kind: Kind
     public var line: Int
+    public var endLine: Int
     public var level: Int
     public var info: String
     public var runs: [Run]
@@ -46,8 +51,8 @@ public struct Block: Identifiable, Sendable, Hashable {
         if kind == .table { return rows.map { $0.map { $0.map(\.text).joined() }.joined(separator: " | ") }.joined(separator: "\n") }
         return runs.map(\.text).joined()
     }
-    public init(id: String, kind: Kind, line: Int, level: Int = 0, info: String = "", runs: [Run] = [], rows: [[[Run]]] = [], continuesPrevious: Bool = false) {
-        self.id = id; self.kind = kind; self.line = line; self.level = level; self.info = info; self.runs = runs; self.rows = rows; self.continuesPrevious = continuesPrevious
+    public init(id: String, kind: Kind, line: Int, endLine: Int? = nil, level: Int = 0, info: String = "", runs: [Run] = [], rows: [[[Run]]] = [], continuesPrevious: Bool = false) {
+        self.id = id; self.kind = kind; self.line = line; self.endLine = endLine ?? line; self.level = level; self.info = info; self.runs = runs; self.rows = rows; self.continuesPrevious = continuesPrevious
     }
 }
 public struct ReadingDocument: Sendable {
@@ -93,7 +98,8 @@ public struct ReadingDocument: Sendable {
     public func restoreAnchor(_ id: String?, line: Int?) -> String? {
         if let id, blocks.contains(where: { $0.id == id }) { return id }
         guard let line else { return blocks.first?.id }
-        return blocks.min { abs($0.line - line) < abs($1.line - line) }?.id
+        func distance(_ block: Block) -> Int { max(0, block.line - line, line - block.endLine) }
+        return blocks.min { distance($0) < distance($1) }?.id
     }
 }
 
@@ -124,19 +130,7 @@ public enum Reader {
         return .plain
     }
     public static func decode(_ data: Data) throws -> String {
-        if data.starts(with: [0xFF,0xFE,0,0]) || data.starts(with: [0,0,0xFE,0xFF]) {
-            if let text = String(data: data, encoding: .utf32) { return text }
-        }
-        if data.starts(with: [0xFF,0xFE]) || data.starts(with: [0xFE,0xFF]) {
-            if let text = String(data: data, encoding: .utf16) { return text }
-        }
-        guard !data.contains(0) else { throw DocumentError.binary }
-        if let text = String(data: data, encoding: .utf8) { return text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text }
-        #if os(macOS)
-        let gb = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
-        if let decoded = String(data: data, encoding: gb) { return decoded }
-        #endif
-        return String(decoding: data, as: UTF8.self)
+        try SourceEncoding.decode(data).text
     }
     public static func read(_ url: URL, force: DocumentKind? = nil) throws -> ReadingDocument {
         guard url.isFileURL, try url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
@@ -248,73 +242,99 @@ private struct Builder {
               let wider = table.body.child(at: 0) as? Table.Row, wider.childCount == count else { return cells }
         return Array(cells.prefix(keep)) + wider.cells.dropFirst(keep).map { Self.inline($0) }
     }
-    mutating func append(_ kind: Block.Kind, line: Int, runs: [Run] = [], level: Int = 0, info: String = "", rows: [[[Run]]] = [], chunk: Bool = false, continuesPrevious: Bool = false) {
+    private static func lineBreaks(_ text: String) -> Int {
+        if text.utf8.contains(13) {
+            return text.reduce(0) { $0 + ($1 == "\n" || $1 == "\r" || $1 == "\r\n" ? 1 : 0) }
+        }
+        return text.utf8.reduce(0) { $0 + ($1 == 10 ? 1 : 0) }
+    }
+
+    mutating func append(_ kind: Block.Kind, line: Int, endLine: Int? = nil, runs: [Run] = [], level: Int = 0, info: String = "", rows: [[[Run]]] = [], chunk: Bool = false, continuesPrevious: Bool = false) {
         if chunk {
-            // For short runs, UTF-8 byte count is a safe upper bound on
-            // grapheme count: no slicing, recounting or String copies needed.
+            // UTF-8 byte count is an upper bound on grapheme count.
             if runs.reduce(0, { $0 + $1.text.utf8.count }) <= 12_000 {
-                let nonempty = runs.filter { !$0.text.isEmpty }
+                let nonempty = runs.compactMap { run -> Run? in
+                    guard !run.text.isEmpty else { return nil }
+                    return run.softBreak ? Run(run.text, style: run.style, link: run.link) : run
+                }
                 if !nonempty.isEmpty {
-                    append(kind,line:line,runs:nonempty,level:level,info:info,continuesPrevious:continuesPrevious)
+                    append(kind, line: line, endLine: endLine, runs: nonempty, level: level, info: info)
                 }
                 return
             }
-            var current: [Run] = []; var length = 0; var row = line; var continuation = false
+            let start = blocks.count
+            var current: [Run] = [], length = 0, row = line, cursor = line
+            // Fenced code's first rendered character follows the opening fence.
+            if kind == .code, let endLine, let literal = runs.first?.text,
+               endLine - line + 1 > Self.lineBreaks(literal) { cursor += 1 }
             for run in runs {
                 var rest = run.text[...]
                 while !rest.isEmpty {
                     let remaining = 12_000 - length
                     let part = rest.prefix(remaining)
-                    current.append(Run(String(part), style: run.style, link: run.link))
+                    let value = String(part)
+                    current.append(Run(value, style: run.style, link: run.link))
                     rest = rest[part.endIndex...]
                     length += rest.isEmpty ? part.count : remaining
+                    if endLine != line {
+                        cursor += run.softBreak ? 1 : Self.lineBreaks(value)
+                        if let endLine { cursor = min(cursor, endLine) }
+                    }
                     if length >= 12_000 {
-                        append(kind, line: row, runs: current, level: level, info: info, continuesPrevious: continuation)
-                        row += current.reduce(0) { $0 + $1.text.utf8.reduce(0) { $0 + ($1 == 10 ? 1 : 0) } }
-                        current = []; length = 0; continuation = true
+                        let endsAtBreak = run.softBreak || value.utf8.last == 10 || value.utf8.last == 13
+                        let last = max(row, cursor - (endsAtBreak ? 1 : 0))
+                        append(kind, line: row, endLine: last, runs: current, level: level, info: info, continuesPrevious: blocks.count > start)
+                        row = cursor
+                        current = []; length = 0
                     }
                 }
             }
-            if !current.isEmpty { append(kind, line: row, runs: current, level: level, info: info, continuesPrevious: continuation) }
+            if !current.isEmpty {
+                append(kind, line: row, endLine: endLine ?? cursor, runs: current, level: level, info: info, continuesPrevious: blocks.count > start)
+            }
+            // The closing fence or a source-only suffix can be outside the rendered runs.
+            if let endLine, blocks.count > start { blocks[blocks.count - 1].endLine = endLine }
             return
         }
+        let endLine = endLine ?? (line + runs.reduce(0) { $0 + Self.lineBreaks($1.text) })
         // Stable content-derived anchor plus occurrence, independent of line shifts.
         var hash: UInt64 = 14695981039346656037
         func add(_ string: String) { for b in string.utf8 { hash = (hash ^ UInt64(b)) &* 1099511628211 } }
         add(kind.rawValue); add(info); for run in runs { add(run.text) }
         for row in rows { for cell in row { for run in cell { add(run.text) }; add("|") }; add("\n") }
         let n = occurrences[hash, default: 0]; occurrences[hash] = n + 1
-        blocks.append(Block(id: "\(hash)-\(n)", kind: kind, line: line, level: level, info: info, runs: runs, rows: rows, continuesPrevious: continuesPrevious))
+        blocks.append(Block(id: "\(hash)-\(n)", kind: kind, line: line, endLine: endLine, level: level, info: info, runs: runs, rows: rows, continuesPrevious: continuesPrevious))
     }
     mutating func visit(_ node: any Markup, depth: Int = 0, quote: Bool = false) {
         let line = node.range?.lowerBound.line ?? 1
-        if depth > 64 { append(.plain, line: line, runs: [Run(node.format())], chunk: true); return }
+        let endLine = node.range?.upperBound.line ?? line
+        if depth > 64 { append(.plain, line: line, endLine: endLine, runs: [Run(node.format())], chunk: true); return }
         switch node {
         case let heading as Heading:
-            append(.heading, line: line, runs: Self.inline(heading), level: heading.level)
+            append(.heading, line: line, endLine: endLine, runs: Self.inline(heading), level: heading.level)
         case let paragraph as Paragraph:
             if paragraph.childCount == 1, let image = paragraph.child(at: 0) as? Markdown.Image {
-                append(.image, line: line, runs: Self.inline(image), info: image.source ?? "")
-            } else { append(quote ? .quote : .prose, line: line, runs: Self.inline(paragraph), level: depth, chunk: true) }
+                append(.image, line: line, endLine: endLine, runs: Self.inline(image), info: image.source ?? "")
+            } else { append(quote ? .quote : .prose, line: line, endLine: endLine, runs: Self.inline(paragraph), level: depth, chunk: true) }
         case let code as CodeBlock:
             let language = code.language?.lowercased() ?? ""
-            append(language == "mermaid" ? .diagram : .code, line: line, runs: [Run(code.code)], info: language, chunk: language != "mermaid")
+            append(language == "mermaid" ? .diagram : .code, line: line, endLine: endLine, runs: [Run(code.code)], info: language, chunk: language != "mermaid")
         case let table as Table:
             var rows = [Array(table.head.cells.map { Self.inline($0) })]
             for row in table.body.rows {
                 let cells = Array(row.cells.map { Self.inline($0) })
                 rows.append(tableRow(cells, at: row.range?.lowerBound))
             }
-            append(.table, line: line, rows: rows)
-        case is ThematicBreak: append(.rule, line: line)
-        case let html as HTMLBlock: append(.html, line: line, runs: [Run(html.rawHTML)], chunk: true)
+            append(.table, line: line, endLine: endLine, rows: rows)
+        case is ThematicBreak: append(.rule, line: line, endLine: endLine)
+        case let html as HTMLBlock: append(.html, line: line, endLine: endLine, runs: [Run(html.rawHTML)], chunk: true)
         case let list as OrderedList:
             for (offset,item) in list.children.enumerated() { visitItem(item, marker: "\(list.startIndex + UInt(offset)). ", depth: depth, quote: quote) }
         case let list as UnorderedList:
             for item in list.children { visitItem(item, marker: "• ", depth: depth, quote: quote) }
         case is BlockQuote:
             for child in node.children { visit(child, depth: depth + 1, quote: true) }
-        default: append(.plain, line: line, runs: [Run(node.format())], chunk: true)
+        default: append(.plain, line: line, endLine: endLine, runs: [Run(node.format())], chunk: true)
         }
     }
     mutating func visitItem(_ item: any Markup, marker: String, depth: Int, quote: Bool) {
@@ -325,18 +345,18 @@ private struct Builder {
         var first = true
         for child in item.children {
             if let p = child as? Paragraph, first {
-                append(.list, line: p.range?.lowerBound.line ?? 1, runs: [Run(prefix)] + Self.inline(p), level: depth, chunk: true)
+                append(.list, line: p.range?.lowerBound.line ?? 1, endLine: p.range?.upperBound.line, runs: [Run(prefix)] + Self.inline(p), level: depth, chunk: true)
             } else { visit(child, depth: depth + 1, quote: quote) }
             first = false
         }
-        if first { append(.list, line: item.range?.lowerBound.line ?? 1, runs: [Run(prefix)], level: depth) }
+        if first { append(.list, line: item.range?.lowerBound.line ?? 1, endLine: item.range?.upperBound.line, runs: [Run(prefix)], level: depth) }
     }
     static func inline(_ node: any Markup, style: TextStyle = [], link: String? = nil) -> [Run] {
         var style = style; var link = link
         switch node {
         case let text as Markdown.Text: return [Run(text.string, style: style, link: link)]
         case let code as InlineCode: return [Run(code.code, style: style.union(.code), link: link)]
-        case is SoftBreak: return [Run(" ", style: style, link: link)]
+        case is SoftBreak: return [.softBreak(style: style, link: link)]
         case is LineBreak: return [Run("\n", style: style, link: link)]
         case let html as InlineHTML: return [Run(html.rawHTML, style: style, link: link)]
         case is Strong: style.insert(.bold)
@@ -366,9 +386,11 @@ private extension Builder {
         let value=String(cString:pointer)
         return value.isEmpty ? nil:value
     }
-    static func line(_ node:CNode)->Int {
-        let row=Int(cmark_node_get_start_line(node))
-        return row>0 && cmark_node_get_start_column(node)>0 && cmark_node_get_end_line(node)>0 && cmark_node_get_end_column(node)+1>0 ? row:1
+    static func lines(_ node: CNode) -> ClosedRange<Int> {
+        let first = Int(cmark_node_get_start_line(node)), last = Int(cmark_node_get_end_line(node))
+        let startColumn = cmark_node_get_start_column(node), endColumn = cmark_node_get_end_column(node) + 1
+        guard first > 0, startColumn > 0, endColumn > 0, (first, startColumn) <= (last, endColumn) else { return 1...1 }
+        return first...last
     }
     static func inlineCmark(_ node:CNode)->[Run]? {
         var runs:[Run]=[]
@@ -382,7 +404,7 @@ private extension Builder {
             switch cmark_node_get_type(node) {
             case CMARK_NODE_TEXT,CMARK_NODE_HTML_INLINE: runs.append(Run(literal(node),style:style,link:link));return true
             case CMARK_NODE_CODE: runs.append(Run(literal(node),style:style.union(.code),link:link));return true
-            case CMARK_NODE_SOFTBREAK: runs.append(Run(" ",style:style,link:link));return true
+            case CMARK_NODE_SOFTBREAK: runs.append(.softBreak(style: style, link: link)); return true
             case CMARK_NODE_LINEBREAK: runs.append(Run("\n",style:style,link:link));return true
             case CMARK_NODE_STRONG: style.insert(.bold)
             case CMARK_NODE_EMPH: style.insert(.italic)
@@ -403,24 +425,24 @@ private extension Builder {
     }
     mutating func visitCmark(_ node:CNode,depth:Int=0,quote:Bool=false)->Bool {
         guard depth<=64 else{return false}
-        let line=Self.line(node)
+        let range = Self.lines(node)
         switch cmark_node_get_type(node) {
         case CMARK_NODE_HEADING:
             guard let runs=Self.inlineCmark(node) else{return false}
-            append(.heading,line:line,runs:runs,level:Int(cmark_node_get_heading_level(node)))
+            append(.heading,line:range.lowerBound,endLine:range.upperBound,runs:runs,level:Int(cmark_node_get_heading_level(node)))
         case CMARK_NODE_PARAGRAPH:
             if let first=cmark_node_first_child(node),cmark_node_next(first)==nil,cmark_node_get_type(first)==CMARK_NODE_IMAGE {
                 guard let runs=Self.inlineCmark(first) else{return false}
-                append(.image,line:line,runs:runs,info:Self.url(first) ?? "")
+                append(.image,line:range.lowerBound,endLine:range.upperBound,runs:runs,info:Self.url(first) ?? "")
             } else {
                 guard let runs=Self.inlineCmark(node) else{return false}
-                append(quote ? .quote:.prose,line:line,runs:runs,level:depth,chunk:true)
+                append(quote ? .quote:.prose,line:range.lowerBound,endLine:range.upperBound,runs:runs,level:depth,chunk:true)
             }
         case CMARK_NODE_CODE_BLOCK:
             let language=cmark_node_get_fence_info(node).map{String(cString:$0).lowercased()} ?? ""
-            append(language=="mermaid" ? .diagram:.code,line:line,runs:[Run(Self.literal(node))],info:language,chunk:language != "mermaid")
-        case CMARK_NODE_THEMATIC_BREAK: append(.rule,line:line)
-        case CMARK_NODE_HTML_BLOCK: append(.html,line:line,runs:[Run(Self.literal(node))],chunk:true)
+            append(language=="mermaid" ? .diagram:.code,line:range.lowerBound,endLine:range.upperBound,runs:[Run(Self.literal(node))],info:language,chunk:language != "mermaid")
+        case CMARK_NODE_THEMATIC_BREAK: append(.rule,line:range.lowerBound,endLine:range.upperBound)
+        case CMARK_NODE_HTML_BLOCK: append(.html,line:range.lowerBound,endLine:range.upperBound,runs:[Run(Self.literal(node))],chunk:true)
         case CMARK_NODE_BLOCK_QUOTE:
             var child=cmark_node_first_child(node)
             while let item=child {
@@ -460,7 +482,7 @@ private extension Builder {
                 rows.append(cells);nextRow=cmark_node_next(row)
             }
             guard !rows.isEmpty else{return false}
-            append(.table,line:line,rows:rows)
+            append(.table,line:range.lowerBound,endLine:range.upperBound,rows:rows)
         }
         return true
     }
@@ -473,11 +495,15 @@ private extension Builder {
         while let node=child {
             if first,cmark_node_get_type(node)==CMARK_NODE_PARAGRAPH {
                 guard let runs=Self.inlineCmark(node) else{return false}
-                append(.list,line:Self.line(node),runs:[Run(prefix)]+runs,level:depth,chunk:true)
+                let range = Self.lines(node)
+                append(.list,line:range.lowerBound,endLine:range.upperBound,runs:[Run(prefix)]+runs,level:depth,chunk:true)
             } else if !visitCmark(node,depth:depth+1,quote:quote) {return false}
             first=false;child=cmark_node_next(node)
         }
-        if first {append(.list,line:Self.line(item),runs:[Run(prefix)],level:depth)}
+        if first {
+            let range = Self.lines(item)
+            append(.list, line: range.lowerBound, endLine: range.upperBound, runs: [Run(prefix)], level: depth)
+        }
         return true
     }
 }

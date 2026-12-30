@@ -8,6 +8,30 @@ private func color(_ hex: Int) -> NSColor {
             green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
 }
 
+enum ReadingColumnWidth: Double, CaseIterable, Sendable {
+    case reading = 820, technical = 1000, full = 0
+
+    var title: String {
+        switch self {
+        case .reading: "阅读"
+        case .technical: "技术"
+        case .full: "全宽"
+        }
+    }
+}
+
+enum ReadingFontFamily: String, CaseIterable, Sendable {
+    case sans, serif, mono
+
+    var design: Font.Design {
+        switch self {
+        case .sans: .default
+        case .serif: .serif
+        case .mono: .monospaced
+        }
+    }
+}
+
 enum Paper: String, CaseIterable, Sendable {
     case system = "跟随系统", white = "素白", warm = "暖纸", night = "夜读"
 
@@ -21,7 +45,7 @@ enum Paper: String, CaseIterable, Sendable {
 
     func isDark(_ system: ColorScheme) -> Bool { (scheme ?? system) == .dark }
 
-    // 固定纸色也固定文字、代码和控件的对比度，只有「跟随系统」使用动态颜色。
+    // Only document content and the two reading samples use this palette.
     private func tone(_ white: Int, _ warm: Int, _ night: Int) -> Color {
         switch self {
         case .white: Color(nsColor: color(white))
@@ -34,19 +58,23 @@ enum Paper: String, CaseIterable, Sendable {
         }
     }
 
-    var background: Color            { tone(0xFFFFFF, 0xFBF5E8, 0x181C22) }
-    var surface: Color               { tone(0xF6F8FA, 0xF5EEDC, 0x20262F) }
-    var elevatedSurface: Color       { tone(0xFFFFFF, 0xFFFBF1, 0x2B323D) }
-    var sidebarBackground: Color     { tone(0xF6F7F9, 0xF3EBD9, 0x14181D) }
-    var border: Color                { tone(0xDCE1E7, 0xE1D6BF, 0x38424E) }
-    var ink: Color                   { tone(0x202731, 0x382F27, 0xE6EAF0) }
-    var secondaryInk: Color          { tone(0x606D7B, 0x74634F, 0xA7B4C4) }
-    var accent: Color                { tone(0x186BB8, 0x99551C, 0x8AC6FF) }
-    var inlineCodeBackground: Color  { tone(0xEEF1F5, 0xEFE5D0, 0x303947) }
-    var quoteSurface: Color          { tone(0xF4F8FB, 0xF6EDDB, 0x202B36) }
-    var quoteBar: Color              { tone(0x819FB9, 0xB18351, 0x7DA5CE) }
-    var tableHeaderBackground: Color { tone(0xEEF2F6, 0xEDE3CC, 0x2C3542) }
-    var tableStripeBackground: Color { tone(0xF8FAFC, 0xF7F0E1, 0x1E242C) }
+    var background: Color    { tone(0xFCFCFD, 0xF5F0E5, 0x15171B) }
+    var ink: Color           { tone(0x202124, 0x2C2922, 0xE7E9ED) }
+    var muted: Color         { tone(0x62666D, 0x686050, 0xA5ABB6) }
+    var rule: Color          { tone(0xDADCE1, 0xD8CFBD, 0x353A43) }
+    var surface: Color       { tone(0xF1F3F5, 0xEBE3D3, 0x22262E) }
+    var link: Color          { tone(0x145BBB, 0x235B92, 0x8AB9FF) }
+    var quoteBar: Color      { tone(0x637FAD, 0x8D7854, 0x9BAEC9) }
+    var searchNormal: Color  { tone(0xFFE6A1, 0xF4DB9A, 0x564C25) }
+    var searchCurrent: Color { tone(0xF5BD55, 0xE7A84E, 0x855D25) }
+
+    var border: Color                { rule }
+    var secondaryInk: Color          { muted }
+    var accent: Color                { link }
+    var inlineCodeBackground: Color  { surface }
+    var quoteSurface: Color          { background }
+    var tableHeaderBackground: Color { surface }
+    var tableStripeBackground: Color { surface }
     var syntaxKeyword: Color         { tone(0x9144A0, 0x923858, 0xD8A6F7) }
     var syntaxString: Color          { tone(0x11664F, 0x426329, 0x91D6B4) }
     var syntaxComment: Color         { tone(0x5E6F7C, 0x75674F, 0xA1ADBC) }
@@ -64,10 +92,16 @@ enum DiagramPalette: String, CaseIterable, Sendable {
         case .original: "Mermaid 原色"
         }
     }
-    func theme(dark: Bool) -> DiagramTheme {
+    func theme(dark: Bool, paper: Paper = .system) -> DiagramTheme {
         let colors: [Int], canvas: Int, ink: Int, night: Bool
         switch self {
-        case .auto: return DiagramTheme(prefersDark: dark)
+        case .auto:
+            guard paper != .system else { return DiagramTheme(prefersDark: dark) }
+            let muted = NSColor(paper.muted)
+            return DiagramTheme(ink: NSColor(paper.ink), secondaryTextColor: muted,
+                                tertiaryTextColor: muted, canvas: NSColor(paper.background),
+                                accent: NSColor(paper.link), hairline: NSColor(paper.rule),
+                                prefersDark: paper == .night)
         case .jade:
             (canvas, ink, night) = (0xF1F8F4, 0x183F3B, false)
             colors = [0x168373, 0x5887AA, 0xAD823A, 0x9876AB, 0xC86448]
@@ -88,5 +122,5 @@ enum DiagramPalette: String, CaseIterable, Sendable {
                             prefersDark: night, palette: colors.map(color))
     }
 }
-enum DiagramLayoutMode: String { case auto, author }
+enum DiagramLayoutMode: String, Sendable { case auto, author }
 #endif

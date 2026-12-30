@@ -87,6 +87,128 @@ flowchart TD
     return main, sibling
 
 
+WAVE_B = ("10-find", "11-find-empty", "13-zoom", "14-plain-log", "15-rich-blocks",
+          "16-diagram-hover", "17-diagram-window", "18-pin-inspector", "19-diagram-fallback",
+          "20-diagram-loading", "27-narrow-560", "28-narrow-pin-840")
+
+
+WAVE_C = ("02-resume", "23-source", "24-edit-split", "25-edit-conflict", "26-save-sheet",
+          "30-settings-general", "31-settings-reading", "32-settings-diagrams", "33-settings-edit",
+          "34-settings-shortcuts", "35-settings-storage", "37-drop-open", "39-folder-find")
+
+
+def wave_c_workspace(scratch):
+    folder = scratch / "文档"
+    folder.mkdir()
+    document = folder / "resource-metadata.md"
+    document.write_text("""# 资源元数据
+
+统一记录逻辑资源、物理承载与引用关系。
+
+## 2 资源关系
+
+关系必须带稳定身份与时间范围。
+
+```mermaid
+flowchart LR
+  A[控制面] --> D[Pod UID]
+  B[集群树] --> D
+  C[Kubernetes] --> D
+  D --> E[物理节点]
+```
+
+### 2.1 识别与映射
+
+```yaml
+kind: ResourceRef
+namespace: storage
+identity: pod-uid
+```
+""", encoding="utf-8")
+    for name, title in (("storage.md", "存储资源"), ("quota-analysis.md", "容量分析"), ("overview.md", "资源概览")):
+        (folder / name).write_text(f"# {title}\n\nResourceRef · 资源和承载关系\n\nkind: ResourceRef\n", encoding="utf-8")
+    return document
+
+
+def wave_b_workspace(root):
+    document = root / "resource-metadata.md"
+    document.write_text("""# 资源元数据
+
+设计文档 / 资源管理
+
+统一记录逻辑资源、物理承载与引用关系。元数据让每一次资源查询、排障和变更都能指向可信的对象。
+
+## 2  资源关系
+
+关系必须带稳定身份与时间范围。以下示例核对三个独立来源。
+
+```mermaid
+flowchart LR
+    A[控制面] --> P[Pod UID]
+    B[集群树] --> P
+    C[Kubernetes] --> P
+    P --> H[物理节点]
+```
+
+### 2.1  识别与映射
+
+引用保留实际命名空间、资源标识与代次。名称相同不等于同一个对象。
+
+### 2.2  资源校验
+
+变更前检查集群树中的标识和控制面的声明是否一致。
+""", encoding="utf-8")
+    (root / "quota-analysis.md").write_text("""# 容量交付与验证
+
+在实际交付前，保持申请、配额、落位与业务可用量的边界一致。
+
+## 1  分区资源占用
+
+| Account | 地域 | 容量 | P99 | 覆盖 / 状态 |
+|---|---|---|---|---|
+| search-prod | 广州 | 12 TiB | 18 ms | 15/18  待复检 |
+| media-archive | 上海 | 40 TiB | 21 ms | 20/20  已验 |
+| feature-store | 北京 | 8 TiB | 46 ms | 19/20  缺证 |
+
+## 2  执行记录
+
+```yaml
+operation: expand
+resource: account/prod-us-east/collection/12
+evidence: https://example.invalid/resource/very-long-identifier-readback/verification/collection/shard-109-query/metadata
+state: verifying
+```
+
+> 先核对同一目标的业务读回。作业成功不等于交付。
+""", encoding="utf-8")
+    (root / "diagnostic.md").write_text("""# 资源元数据
+
+如果某张图无法完整布局，保留原始内容及明确的诊断。其他段落仍能连续阅读。
+
+## 2  资源关系
+
+```mermaid
+flowchart LR
+  A --> B
+  linkStyle 8 stroke:#000
+```
+
+### 2.1  识别与映射
+
+连续阅读仍然可用，图形诊断只属于这个块。
+""", encoding="utf-8")
+    rows = ["INFO   leader elected      resource=shard-03 term=284",
+            "INFO   snapshot started    job=sync-179 generation=42",
+            "WARN   slow response       latency_ms=225 client=reader",
+            "INFO   readback complete   samples=20 valid=20",
+            "INFO   checkpoint committed version=1849"]
+    with (root / "worker.log").open("wb") as log:
+        for i in range(163840):
+            msg = "ERROR  retry exhausted     job=sync-179" if i == 18030 else rows[(i + 1) % len(rows)]
+            log.write(f"19:{i // 60 % 60:02}:{i % 60:02}  {msg}".encode().ljust(63)[:63] + b"\n")
+    return document
+
+
 def png_variance(path, scratch):
     # Decode with macOS ImageIO via sips, independently of the in-process bitmap check.
     with path.open("rb") as file:
@@ -176,10 +298,15 @@ def run_scenario(scratch, artifacts, name, scenario):
     steps = result.get("steps", [])
     require(code == 0 and result.get("passed") is True and steps and
             all(s.get("passed") is True for s in steps), f"{name} exited {code}: {result}")
-    require(direct or saved, "PareoDesktop did not request an external atomic save")
+    require(direct or scenario.get("waveB") or scenario.get("waveC") or saved, "PareoDesktop did not request an external atomic save")
     names = result.get("screenshots", [])
     require(len(set(names)) == len(names) >= (1 if direct else 6) and
             set(names) == {p.name for p in output.glob("*.png")}, f"Missing or duplicate screenshots: {names}")
+    if scenario.get("waveB"):
+        require(set(names) == {f"{key}.png" for key in WAVE_B}, "Incomplete Wave B gallery")
+    if scenario.get("waveC"):
+        require(set(names) == {f"{key}.png" for key in WAVE_C}, "Incomplete Wave C gallery")
+        require(len(set(result["digest"].values())) == len(WAVE_C), "Duplicate Wave C window captures")
     variances = [png_variance(output / filename, work) for filename in names]
     print(f"{name} passed: {len(steps)} steps, {len(names)} PNGs, min variance {min(variances):.2f}", flush=True)
 
@@ -203,6 +330,23 @@ def main():
             "signal": str(scratch / "watch-ready"), "marker": "external-save-" + uuid.uuid4().hex,
         })
         run_scenario(scratch, artifacts, "launch", {"main": str(document), "launchOnly": True})
+        gallery = Path(output).resolve() if output else ROOT / ".build/wave-b"
+        gallery.mkdir(parents=True, exist_ok=True)
+        folder = Path(tempfile.mkdtemp(prefix="capture-", dir=gallery))
+        run_scenario(scratch, folder, "wave-b", {"main": str(wave_b_workspace(scratch)), "waveB": True})
+        for name in [f"{key}.png" for key in WAVE_B] + ["report.json"]:
+            (folder / "wave-b" / name).replace(gallery / name)
+        (folder / "wave-b").rmdir()
+        folder.rmdir()
+        print(f"Wave B gallery: {gallery}", flush=True)
+        gallery = Path(output).resolve() / "wave-c" if output else ROOT / ".build/wave-c"
+        gallery.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="capture-", dir=gallery) as temporary:
+            folder = Path(temporary)
+            run_scenario(scratch, folder, "wave-c", {"main": str(wave_c_workspace(scratch)), "waveC": True})
+            for name in [f"{key}.png" for key in WAVE_C] + ["report.json"]:
+                (folder / "wave-c" / name).replace(gallery / name)
+        print(f"Wave C gallery: {gallery}", flush=True)
     subprocess.run([sys.executable, "scripts/cli-smoke.py", "dist/pareo"], check=True, timeout=150, cwd=ROOT)
 
 

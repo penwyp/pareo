@@ -1,112 +1,309 @@
 #if os(macOS)
 import SwiftUI
 
-struct AppearancePopover: View {
-    @AppStorage("pareo.paper") private var paper = Paper.system
-    @AppStorage("pareo.font") private var font = 16.0
-    @AppStorage("pareo.width") private var width = 1000.0
-    @AppStorage("pareo.diagramPalette") private var palette = DiagramPalette.auto
-    @AppStorage("pareo.diagramLayout") private var layout = DiagramLayoutMode.auto
-    var inSettings = false
+enum SettingsPane: String, CaseIterable {
+    case general = "通用", reading = "阅读", diagrams = "图形", editing = "编辑", shortcuts = "快捷键", storage = "存储"
 
-    private func swatch(_ choice: Paper, color: KeyPath<Paper, Color>) -> LinearGradient {
-        let left = choice == .system ? Paper.white : choice
-        let right = choice == .system ? Paper.night : choice
-        return LinearGradient(stops: [.init(color: left[keyPath: color], location: 0.5),
-                                      .init(color: right[keyPath: color], location: 0.5)],
-                              startPoint: .leading, endPoint: .trailing)
+    var title: String {
+        switch self {
+        case .editing: "编辑（P1）"
+        case .shortcuts: "键盘快捷键"
+        case .storage: "存储与隐私"
+        default: rawValue
+        }
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            HStack {
-                Text("阅读外观").font(.headline)
-                Spacer()
-                if !inSettings {
-                    SettingsLink { Label("完整设置", systemImage: "gearshape") }
-                        .buttonStyle(.borderless).font(.caption)
-                }
-            }
-            HStack(spacing: 9) {
-                ForEach(Paper.allCases, id: \.self) { choice in
-                    Button { paper = choice } label: {
-                        VStack(spacing: 4) {
-                            Text("Aa").font(.system(size: 21, weight: .medium, design: .serif))
-                            Text(choice.rawValue).font(.caption)
-                        }
-                        .frame(maxWidth: .infinity).padding(.vertical, 9)
-                        .foregroundStyle(swatch(choice, color: \.ink))
-                        .background(swatch(choice, color: \.background), in: RoundedRectangle(cornerRadius: 9))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 9)
-                                .strokeBorder(paper == choice ? paper.accent : paper.border, lineWidth: paper == choice ? 2 : 1)
-                        }
-                    }.buttonStyle(.plain).accessibilityIdentifier("paper.\(choice.rawValue)")
-                        .accessibilityAddTraits(paper == choice ? .isSelected : [])
-                }
-            }
-            Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 13) {
-                GridRow {
-                    Text("正文字号")
-                    HStack(spacing: 8) {
-                        Button("A−") { font -= 1 }.disabled(font <= 12).accessibilityIdentifier("font.decrease")
-                        Text("\(Int(font)) pt").monospacedDigit().frame(minWidth: 38)
-                        Button("A+") { font += 1 }.disabled(font >= 26).accessibilityIdentifier("font.increase")
-                        Spacer()
-                        Button("重置") { font = 16 }.buttonStyle(.borderless).disabled(font == 16)
-                            .accessibilityIdentifier("font.reset")
-                    }
-                }
-                GridRow {
-                    Text("阅读栏宽")
-                    Picker("阅读栏宽", selection: $width) {
-                        Text("紧凑").tag(760.0)
-                        Text("标准").tag(1000.0)
-                        Text("全宽").tag(0.0)
-                    }.pickerStyle(.segmented).labelsHidden()
-                }
-                GridRow {
-                    Text("图形配色")
-                    Picker("图形配色", selection: $palette) {
-                        ForEach(DiagramPalette.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }.labelsHidden()
-                }
-                GridRow {
-                    Text("默认布局")
-                    Picker("默认布局", selection: $layout) {
-                        Text("自动布局").tag(DiagramLayoutMode.auto)
-                        Text("作者方向").tag(DiagramLayoutMode.author)
-                    }.pickerStyle(.segmented).labelsHidden()
-                }
-            }
-        }.tint(paper.accent).foregroundStyle(paper.ink)
-            .padding(inSettings ? 0 : 18).frame(width: inSettings ? nil : 352)
-            .background(paper.elevatedSurface)
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .reading: "book"
+        case .diagrams: "rectangle.split.2x1"
+        case .editing: "square.and.pencil"
+        case .shortcuts: "keyboard"
+        case .storage: "folder"
+        }
     }
 }
 
 struct ReaderSettings: View {
-    var cache: DiagramCache = .shared
-    @AppStorage("pareo.paper") private var paper = Paper.system
-    @State private var stats: CacheStats?
-    @State private var clearing = false
+    @ObservedObject private var coordinator: SessionCoordinator
+    @ObservedObject private var preferences: PreferencesStore
+
+    @StateObject private var recorder: ShortcutRecorder
+
+    init(coordinator: SessionCoordinator = SessionCoordinator(), recorder: ShortcutRecorder? = nil) {
+        self.coordinator = coordinator
+        self.preferences = coordinator.preferences
+        _recorder = StateObject(wrappedValue: recorder ?? ShortcutRecorder(registry: coordinator.commands))
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            AppearancePopover(inSettings: true)
+        VStack(spacing: 0) {
+            panePicker
             Divider()
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("图形磁盘缓存").font(.headline)
-                    if let stats {
-                        let bytes = Int64(stats.bytes)
-                        Text("\(stats.count) 项 · " + ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
-                            .font(.caption).foregroundStyle(paper.secondaryInk)
-                            .accessibilityIdentifier("settings.cache")
-                    }
+            VStack(alignment: .leading, spacing: 20) {
+                Text(coordinator.settingsPane.title).font(.system(size: 23, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                switch coordinator.settingsPane {
+                case .general: general
+                case .reading: reading
+                case .diagrams: diagrams
+                case .editing: editing
+                case .shortcuts: ShortcutSettings(registry: coordinator.commands, recorder: recorder)
+                case .storage:
+                    StorageSettings(cache: coordinator.cache, recents: coordinator.recents,
+                                    remoteResources: preferences.remoteResources)
                 }
-                Spacer()
-                Button("清除图形缓存") {
+            }
+            .frame(width: 660, alignment: .leading).padding(.vertical, 24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .frame(width: 716, height: 680)
+        .background(Color(nsColor: .textBackgroundColor))
+        .navigationTitle("Pareo 设置")
+        .onChange(of: coordinator.settingsPane) { _, pane in
+            if pane != .shortcuts { recorder.cancel() }
+        }
+    }
+
+    private var panePicker: some View {
+        HStack(spacing: 12) {
+            ForEach(SettingsPane.allCases, id: \.self) { pane in
+                let selected = pane == coordinator.settingsPane
+                Button {
+                    coordinator.settingsPane = pane
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: pane.symbol)
+                            .font(.system(size: 17, weight: .medium)).frame(height: 20)
+                            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                        Text(pane.rawValue).font(.system(size: 11, weight: .medium))
+                    }
+                    .frame(width: 70, height: 46)
+                    .background(selected ? Color.accentColor.opacity(0.14) : .clear,
+                                in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(pane.rawValue)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("settings.tab.\(pane.rawValue)")
+            }
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 6)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("设置分类")
+    }
+
+    @ViewBuilder private var general: some View {
+        settingsGroup("启动与窗口") {
+            settingsRow("启动行为", "仅影响未指定文件的冷启动") {
+                choice("启动行为", $preferences.startupBehavior, [
+                    (.restoreLast, "恢复上一会话"), (.showRecent, "显示最近打开"), (.emptyOpen, "打开空白窗口")
+                ])
+            }
+            Divider()
+            settingsRow("打开同一文件", "已有窗口或标签显示该文档时") {
+                choice("打开同一文件", $preferences.sameFileBehavior, [(.reuse, "复用"), (.newTab, "新建标签页")])
+            }
+            Divider()
+            settingsRow("多文件打开", "使用系统窗口或原生标签页") {
+                choice("多文件打开", $preferences.multipleFileBehavior, [(.tabs, "标签页"), (.windows, "独立窗口")])
+            }
+        }
+        settingsGroup("导航") {
+            settingsRow("默认侧栏", "新建窗口或标签时的侧栏状态") {
+                choice("默认侧栏", $preferences.defaultSidebar, [
+                    (.hidden, "隐藏"), (.outline, "目录"), (.files, "文件"), (.history, "历史")
+                ])
+            }
+            Divider()
+            settingsRow("最近文件", "按文件去重，保留最近打开的记录") {
+                choice("最近文件", $preferences.recentLimit, PreferencesStore.recentLimits.map { ($0, "\($0) 项") })
+            }
+        }
+    }
+
+    @ViewBuilder private var reading: some View {
+        settingsGroup("排版") {
+            settingsRow("默认页面主题", "仅用于阅读画布") {
+                choice("默认页面主题", $preferences.defaultPaper, Paper.allCases.map { ($0, $0.rawValue) })
+            }
+            Divider()
+            settingsRow("正文字体", "中文使用系统后备字体") {
+                choice("正文字体", $preferences.defaultFontFamily, [
+                    (.sans, "系统 Sans"), (.serif, "衬线 Serif"), (.mono, "等宽 Mono")
+                ])
+            }
+            Divider()
+            settingsRow("字号 / 行高", "以 16 pt / 25 pt 为基准") {
+                HStack(spacing: 18) {
+                    Stepper(value: $preferences.defaultFontSize, in: PreferencesStore.fontSizes, step: 1) {
+                        Text("\(Int(preferences.defaultFontSize)) pt")
+                    }.accessibilityLabel("字号")
+                    Stepper(value: $preferences.lineHeight, in: PreferencesStore.lineHeights, step: 0.05) {
+                        Text(preferences.lineHeight, format: .number.precision(.fractionLength(2)))
+                    }.accessibilityLabel("行高")
+                }.monospacedDigit().fixedSize()
+            }
+            Divider()
+            settingsRow("默认栏宽", "阅读 820 / 技术 1000 / 全宽") {
+                choice("默认栏宽", $preferences.defaultColumnWidth, ReadingColumnWidth.allCases.map { ($0, $0.title) })
+            }
+            Divider()
+            settingsRow("代码软换行", "关闭后可在代码块内横向滚动") {
+                Toggle("代码软换行", isOn: $preferences.codeWrap).labelsHidden()
+            }
+            Divider()
+            settingsRow("外链行为", "点击网页链接时") {
+                choice("外链行为", $preferences.linkBehavior, [(.system, "使用默认浏览器"), (.confirm, "打开前询问")])
+            }
+        }
+        VStack(alignment: .leading, spacing: 10) {
+            Text("实时样本").font(.headline)
+            readingSample
+        }
+    }
+
+    private var readingSample: some View {
+        let paper = preferences.defaultPaper
+        let design = preferences.defaultFontFamily.design
+        let size = preferences.defaultFontSize
+        let shape = RoundedRectangle(cornerRadius: 7)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("资源元数据")
+                .font(.system(size: min(34, size * 23 / 16), weight: .semibold, design: design))
+            Text("样本正文、\(Text("链接").foregroundColor(paper.link))与中文行距在同一画布中预览。")
+                .font(.system(size: size, design: design))
+                .lineLimit(1).frame(height: min(46, size * preferences.lineHeight))
+        }
+        .foregroundStyle(paper.ink)
+        .padding(.horizontal, 18).frame(width: 660, height: 98, alignment: .leading)
+        .background(paper.background, in: shape)
+        .overlay { shape.strokeBorder(paper.rule) }
+        .accessibilityIdentifier("settings.preview")
+    }
+
+    @ViewBuilder private var diagrams: some View {
+        settingsGroup("显示") {
+            settingsRow("默认配色", "不修改 Mermaid 源码") {
+                choice("默认配色", $preferences.diagramPalette, DiagramPalette.allCases.map { ($0, $0.title) })
+            }
+            Divider()
+            settingsRow("默认布局", "仅在能保持语义一致时调整") {
+                choice("默认布局", $preferences.diagramLayout, [(.auto, "自动阅读"), (.author, "作者方向")])
+            }
+            Divider()
+            settingsRow("自动适宽", "保护标签时，优先允许平移以保持文字可读") {
+                choice("自动适宽", $preferences.diagramFit, [(.protectLabels, "保护标签"), (.fitContainer, "适应容器")])
+            }
+            Divider()
+            settingsRow("独立窗口", "打开图形时的窗口位置") {
+                choice("独立窗口", $preferences.diagramWindowPosition, [(.rememberPosition, "保留位置"), (.center, "居中")])
+            }
+        }
+        settingsGroup("性能") {
+            settingsRow("图形缓存", "按内容、主题、布局和版本命中") {
+                Text("32 MiB 内存 / 64 MiB 磁盘").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private var editing: some View {
+        settingsGroup("原文编辑") {
+            settingsRow("允许显式编辑", "默认阅读始终只读") {
+                Toggle("允许显式编辑", isOn: $preferences.allowExplicitEditing).labelsHidden()
+                    .accessibilityIdentifier("settings.allowEditing")
+            }
+            Divider()
+            settingsRow("保存方式", "不自动覆盖磁盘新版本") {
+                choice("保存方式", $preferences.saveMode, [(.manual, "手动保存")])
+            }
+            Divider()
+            settingsRow("缩进", "仅作用于源文新输入") {
+                choice("缩进", $preferences.indentation, [(.twoSpaces, "2 空格"), (.fourSpaces, "4 空格"), (.tab, "Tab")])
+            }
+            Divider()
+            settingsRow("源文件软换行", "不修改原文件换行符") {
+                Toggle("源文件软换行", isOn: $preferences.sourceWrap).labelsHidden()
+                    .accessibilityIdentifier("settings.sourceWrap")
+            }
+        }
+        settingsGroup("实时预览") {
+            settingsRow("源文 / 预览同步滚动", "按源行与块映射，不按百分比") {
+                Toggle("源文 / 预览同步滚动", isOn: $preferences.syncScroll).labelsHidden()
+                    .accessibilityIdentifier("settings.syncScroll")
+            }
+        }
+    }
+
+    private func choice<T: Hashable>(_ title: String, _ selection: Binding<T>,
+                                     _ options: [(T, String)]) -> some View {
+        Picker(title, selection: selection) {
+            ForEach(options, id: \.0) { option in Text(option.1).tag(option.0) }
+        }
+        .labelsHidden().frame(width: 164)
+    }
+}
+
+private func settingsGroup(_ title: String, @ViewBuilder rows: () -> some View) -> some View {
+    let shape = RoundedRectangle(cornerRadius: 7)
+    return VStack(alignment: .leading, spacing: 10) {
+        Text(title).font(.headline)
+        VStack(spacing: 0) { rows() }
+            .padding(.horizontal, 14)
+            .background(Color(nsColor: .controlBackgroundColor), in: shape)
+            .overlay { shape.strokeBorder(Color(nsColor: .separatorColor)) }
+    }
+}
+
+private func settingsRow(_ title: String, _ hint: String, @ViewBuilder control: () -> some View) -> some View {
+    HStack {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.system(size: 13, weight: .medium))
+            Text(hint).font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        Spacer()
+        control()
+    }
+    .frame(height: 46).toggleStyle(.switch)
+}
+
+private struct StorageSettings: View {
+    let cache: DiagramCache
+    @ObservedObject var recents: RecentDocumentsStore
+    let remoteResources: Bool
+    @State private var stats: CacheStats?
+    @State private var clearing = false
+    @State private var confirmingClear = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            settingsGroup("本地数据") {
+                settingsRow("图形缓存", "包含图中文字，仅保存在本机") {
+                    if let stats {
+                        let bytes = ByteCountFormatter.string(fromByteCount: Int64(stats.bytes), countStyle: .file)
+                        Text("\(stats.count) 项 · \(bytes)").monospacedDigit()
+                            .accessibilityIdentifier("settings.cache")
+                    } else { ProgressView().controlSize(.small) }
+                    Button("刷新缓存统计", systemImage: "arrow.clockwise") {
+                        Task { stats = await cache.stats() }
+                    }.labelStyle(.iconOnly).buttonStyle(.borderless).disabled(clearing)
+                        .help("刷新缓存统计").accessibilityIdentifier("settings.refresh")
+                }
+                Divider()
+                settingsRow("最近打开", "保存路径、位置和打开时间，不保存全文") {
+                    Text("\(recents.documents.count) 项").monospacedDigit()
+                        .accessibilityIdentifier("settings.recents")
+                }
+                Divider()
+                settingsRow("远程资源", "默认不主动加载远程图片或文档") {
+                    Text(remoteResources ? "允许" : "关闭")
+                }
+            }
+            HStack(spacing: 12) {
+                Button("清除图形缓存…") {
                     clearing = true
                     Task {
                         await cache.clear()
@@ -114,26 +311,18 @@ struct ReaderSettings: View {
                         clearing = false
                     }
                 }.disabled(clearing).accessibilityIdentifier("settings.clear")
+                Button("清除最近记录…") { confirmingClear = true }
+                    .disabled(recents.documents.isEmpty).accessibilityIdentifier("settings.clearRecents")
             }
-            Divider()
-            Text("常用快捷键").font(.headline)
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
-                shortcut("打开文档", "⌘O", "快速跳转", "⌘P / ⌘K")
-                shortcut("查找", "⌘F", "上 / 下一项", "⇧⌘G / ⌘G")
-                shortcut("后退 / 前进", "⌘[ / ⌘]", "显示侧栏", "⌘J")
-                shortcut("大纲 / 文件", "⌘1 / ⌘2", "重读", "⌘R")
-                shortcut("放大 / 缩小", "⌘= / ⌘−", "重置字号", "⌘0")
-            }.font(.callout)
-        }.foregroundStyle(paper.ink).padding(22).frame(width: 448).background(paper.elevatedSurface)
-            .preferredColorScheme(paper.scheme).task { stats = await cache.stats() }
-    }
-    private func shortcut(_ name: String, _ key: String, _ other: String, _ keys: String) -> some View {
-        GridRow {
-            Text(name)
-            Text(key).foregroundStyle(paper.secondaryInk).frame(maxWidth: .infinity, alignment: .leading)
-            Text(other)
-            Text(keys).foregroundStyle(paper.secondaryInk)
+            Text("两项清理互相独立，不删除原始文件。").foregroundStyle(.secondary)
         }
+        .alert("清除最近记录？", isPresented: $confirmingClear) {
+            Button("取消", role: .cancel) {}
+            Button("清除", role: .destructive) { recents.clear() }
+        } message: {
+            Text("将移除最近打开的记录及阅读位置，保留原始文件和图形缓存。")
+        }
+        .task { stats = await cache.stats() }
     }
 }
 #endif

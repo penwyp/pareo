@@ -6,6 +6,7 @@ import CryptoKit
 import os
 import PareoCore
 import MermaidRender
+import MermaidLayout
 
 struct DiagramResult: Sendable, Codable {
     let data: Data?
@@ -14,6 +15,8 @@ struct DiagramResult: Sendable, Codable {
     var pageWidth, pageHeight: Double?
     var transform: DiagramCanvasTransform?
     var repaired = false
+
+    static let cancelled = DiagramResult(data: nil, diagnostics: [], nodes: [])
 
     static func page(_ data: Data) -> CGPDFPage? {
         guard let provider = CGDataProvider(data: data as CFData) else { return nil }
@@ -27,20 +30,35 @@ struct DiagramRequest: Hashable, Sendable {
     let width: Int
     let automatic: Bool
     let palette: DiagramPalette
+    let paper: Paper
+
+    init(source: String, dark: Bool, width: Int, automatic: Bool, palette: DiagramPalette, paper: Paper = .system) {
+        self.source = source
+        self.width = width
+        self.automatic = automatic
+        self.palette = palette
+        self.dark = dark
+        self.paper = palette == .auto ? (paper == .system ? (dark ? .night : .white) : paper) : .system
+    }
+
+    var theme: DiagramTheme { palette.theme(dark: dark, paper: paper) }
     var filename: String {
-        let version = "Pareo-0.3.1:MermaidKit-2.13.0:\(ProcessInfo.processInfo.operatingSystemVersionString)"
-        let key = "\(version):\(dark):\(width):\(automatic):\(palette.rawValue):" + source
+        let version = "Pareo-1.1:MermaidKit-2.13.0:\(ProcessInfo.processInfo.operatingSystemVersionString)"
+        let key = "\(version):\(dark):\(paper.rawValue):\(width):\(automatic):\(palette.rawValue):" + source
         return SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined() + ".plist"
     }
     func render() -> DiagramResult {
+        guard !Task.isCancelled else { return .cancelled }
         let choice = Diagrams.layout(source, width: Double(width), automatic: automatic,
                                      measure: MermaidRenderer.textMeasurer, captionMeasure: { title, size in
             let font = NSFont.systemFont(ofSize: size, weight: .semibold)
             let line = CTLineCreateWithAttributedString(NSAttributedString(string: title, attributes: [.font: font]))
             return CGSize(width: CTLineGetTypographicBounds(line, nil, nil, nil), height: 0)
         })
+        guard !Task.isCancelled else { return .cancelled }
         let review = Diagrams.review(choice.source)
-        let pdf = review.structuralLoss ? nil : MermaidRenderer.pdfData(source: choice.source, theme: palette.theme(dark: dark))
+        guard !Task.isCancelled else { return .cancelled }
+        let pdf = review.structuralLoss ? nil : MermaidRenderer.pdfData(source: choice.source, theme: theme)
         let box = pdf.flatMap(DiagramResult.page)?.getBoxRect(.mediaBox)
         var diagnostics = review.messages + choice.diagnostics
         if box == nil && diagnostics.isEmpty { diagnostics.append("图形无法渲染，已保留源码。") }
@@ -58,7 +76,11 @@ actor DiagramCache {
     static let shared = DiagramCache(directory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
         .appendingPathComponent("Pareo/Diagrams",isDirectory:true))
     private let directory: URL?
-    init(directory: URL? = nil) { self.directory = directory }
+    private let beforeRender: (@Sendable () async -> Void)?
+    init(directory: URL? = nil, beforeRender: (@Sendable () async -> Void)? = nil) {
+        self.directory = directory
+        self.beforeRender = beforeRender
+    }
 
     private struct Memory {
         var entries: [DiagramRequest: DiagramResult] = [:]
@@ -80,8 +102,12 @@ actor DiagramCache {
     }
     // This lock only protects the bounded map. Disk access and layout never hold it.
     private nonisolated let memory = OSAllocatedUnfairLock(initialState: Memory())
-    private var inFlight: [DiagramRequest: Task<DiagramResult, Never>] = [:]
-    private var generation = 0
+    private struct Flight {
+        let id = UUID()
+        let task: Task<DiagramResult, Never>
+        var clients: Set<UUID>
+    }
+    private var inFlight: [DiagramRequest: Flight] = [:]
     private var written = 0
     private var initialized = false
 
@@ -94,7 +120,12 @@ actor DiagramCache {
     }
     func render(_ key: DiagramRequest) async -> DiagramResult {
         if let value = cached(key) { return value }
-        if let task = inFlight[key] { return await task.value }
+        guard !Task.isCancelled else { return .cancelled }
+        let client = UUID()
+        if let flight = inFlight[key] {
+            inFlight[key]?.clients.insert(client)
+            return await wait(for: flight, key: key, client: client)
+        }
         if !initialized, let directory {
             initialized = true
             pruneDisk(directory)
@@ -107,11 +138,14 @@ actor DiagramCache {
             memory.withLock { $0.insert(value, key: key) }
             return value
         }
-        let epoch = generation
-        let task = Task.detached(priority: .userInitiated) { key.render() }
-        inFlight[key] = task
-        let result = await task.value
-        guard generation == epoch else { return result }
+        let task = Task.detached(priority: .userInitiated) { [beforeRender] in
+            await beforeRender?()
+            return key.render()
+        }
+        let flight = Flight(task: task, clients: [client])
+        inFlight[key] = flight
+        let result = await wait(for: flight, key: key, client: client)
+        guard inFlight[key]?.id == flight.id, !task.isCancelled else { return result }
         inFlight[key] = nil
         memory.withLock { $0.insert(result, key: key) }
         if result.data != nil, let directory, let file, let encoded = try? PropertyListEncoder().encode(result),
@@ -124,6 +158,27 @@ actor DiagramCache {
             } catch { /* A cache failure must not prevent reading. */ }
         }
         return result
+    }
+
+    // Inline, pinned and independent views can share the same in-flight render.
+    // Discard the worker only after its last viewport has gone away.
+    private func wait(for flight: Flight, key: DiagramRequest, client: UUID) async -> DiagramResult {
+        await withTaskCancellationHandler {
+            await flight.task.value
+        } onCancel: {
+            Task { await self.cancel(client, key: key) }
+        }
+    }
+
+    private func cancel(_ client: UUID, key: DiagramRequest) {
+        guard inFlight[key]?.clients.remove(client) != nil, inFlight[key]?.clients.isEmpty == true else { return }
+        inFlight.removeValue(forKey: key)?.task.cancel()
+    }
+
+    func invalidate(_ key: DiagramRequest) {
+        inFlight.removeValue(forKey: key)?.task.cancel()
+        memory.withLock { $0.remove(key) }
+        if let file = directory?.appendingPathComponent(key.filename) { try? FileManager.default.removeItem(at: file) }
     }
 
     private struct Entry {
@@ -151,7 +206,7 @@ actor DiagramCache {
     }
 
     func clear() {
-        generation += 1
+        for flight in inFlight.values { flight.task.cancel() }
         inFlight.removeAll()
         memory.withLock { $0 = Memory() }
         written = 0
@@ -178,7 +233,21 @@ func defaultReadingScale(availableWidth: Double, pageWidth: Double) -> Double {
 }
 
 @MainActor final class DiagramPresentation: ObservableObject {
-    // One per viewport. Only the three user choices cross between panes.
+    // Unconstrained standalone rendering is also used by legacy PDF consumers.
+    // All app viewports use the same interactive zoom limits.
+    enum ZoomPolicy {
+        case standalone, reader, detail
+        var minimum: Double { self == .standalone ? 0.15 : 0.25 }
+        var automaticMaximum: Double { self == .detail ? 1.8 : 1 }
+    }
+    let zoomPolicy: ZoomPolicy
+    @Published private var detailSource = false
+    @Published var showingNodes = false
+    @Published private(set) var retryRequest: UUID?
+    @Published private(set) var focusRequest = 0
+    func requestFocus() { focusRequest += 1 }
+    func retry() { retryRequest = UUID() }
+
     private let shared: DiagramSharedState
     private var observation: AnyCancellable?
     private var defaultAutomatic: Bool
@@ -191,20 +260,28 @@ func defaultReadingScale(availableWidth: Double, pageWidth: Double) -> Double {
         set { shared.selectedNode = newValue }
     }
     var showSource: Bool {
-        get { shared.showSource }
-        set { shared.showSource = newValue }
+        get { zoomPolicy == .detail ? detailSource : shared.showSource }
+        set {
+            if zoomPolicy == .detail { detailSource = newValue }
+            else { shared.showSource = newValue }
+        }
     }
     @Published private(set) var widthBucket = 1000
     @Published private(set) var result: DiagramResult?
-    @Published var expanded = false
+    @Published private(set) var expanded = false
+    @Published private(set) var expansionRequest = 0
     @Published private(set) var scale = 1.0
     private enum Zoom { case reading, fit, manual }
     @Published private var zoomMode = Zoom.reading
     private var availableWidth = 1000.0
+    private var availableHeight = Double.infinity
+    var fitPolicy = DiagramFit.protectLabels { didSet { if oldValue != fitPolicy { adjustScale() } } }
     private let cache: DiagramCache
     private(set) var requested: DiagramRequest?
 
-    init(cache: DiagramCache = .shared, automatic: Bool = true, shared: DiagramSharedState? = nil) {
+    init(cache: DiagramCache = .shared, automatic: Bool = true, shared: DiagramSharedState? = nil,
+         zoomPolicy: ZoomPolicy = .standalone) {
+        self.zoomPolicy = zoomPolicy
         self.cache = cache
         self.defaultAutomatic = automatic
         self.shared = shared ?? DiagramSharedState()
@@ -212,7 +289,8 @@ func defaultReadingScale(availableWidth: Double, pageWidth: Double) -> Double {
     }
 
     func detailPresentation() -> DiagramPresentation {
-        DiagramPresentation(cache: cache, automatic: defaultAutomatic, shared: shared)
+        DiagramPresentation(cache: cache, automatic: defaultAutomatic, shared: shared,
+                            zoomPolicy: .detail)
     }
 
     func applyDefault(_ layout: DiagramLayoutMode, reset: Bool) {
@@ -229,52 +307,85 @@ func defaultReadingScale(availableWidth: Double, pageWidth: Double) -> Double {
 
     var fitting: Bool { zoomMode == .fit }
     private func adjustScale() {
-        guard let width = result?.pageWidth, width > 0 else { return }
-        switch zoomMode {
-        case .reading: scale = defaultReadingScale(availableWidth: availableWidth, pageWidth: width)
-        case .fit: scale = max(0.15, min(1, availableWidth / width))
-        case .manual: break
+        guard zoomMode != .manual, let width = result?.pageWidth, width > 0 else { return }
+        var maximum = zoomPolicy.automaticMaximum
+        if zoomPolicy == .detail, zoomMode == .reading, let height = result?.pageHeight, height > 0 {
+            maximum = min(maximum, availableHeight / height)
         }
+        let fit = max(zoomPolicy.minimum, min(maximum, availableWidth / width))
+        let target: Double
+        if fitPolicy == .protectLabels && zoomPolicy != .standalone {
+            // MermaidKit caps the longer PDF side at 4000pt. Include that
+            // transform and the measured node font when protecting 14pt labels.
+            let factor = max(0.01, result?.transform?.fitScale ?? 1)
+            target = min(4, max(fit, 14 / (DiagramLayoutEngine.nodeFontSize * factor)))
+        } else if fitPolicy == .protectLabels && zoomMode == .reading {
+            target = defaultReadingScale(availableWidth: availableWidth, pageWidth: width)
+        } else { target = fit }
+        if scale != target { scale = target }
     }
-    func zoom(_ delta: Double) { zoomMode = .manual; scale = max(0.15, min(4, scale + delta)) }
+
+    func zoom(_ delta: Double) {
+        zoomMode = .manual
+        scale = max(zoomPolicy.minimum, min(4, scale + delta))
+    }
+    var atActualSize: Bool { zoomMode == .manual && scale == 1 }
     func fit() { zoomMode = .fit; adjustScale() }
     func toggleFit() { zoomMode = fitting ? .reading : .fit; adjustScale() }
     func actualSize() { zoomMode = .manual; scale = 1 }
     func toggleActualSize() { if fitting { actualSize() } else { fit() } }
     func toggleAutomatic() { automatic.toggle(); selectedNode = nil }
     func toggleSource() { showSource.toggle() }
-    func resize(_ width: Int) {
+    func resize(_ width: Int, height: Double = .infinity) {
         availableWidth = Double(max(width, 1))
-        let bucket = max(256, width / 128 * 128)
+        availableHeight = height
+        let logicalWidth = zoomPolicy != .standalone && fitPolicy == .protectLabels
+            ? Int(availableWidth * DiagramLayoutEngine.nodeFontSize / 14) : width
+        let bucket = max(256, logicalWidth / 128 * 128)
         if widthBucket != bucket { widthBucket = bucket }
         adjustScale()
     }
     func select(_ id: String?) { selectedNode = selectedNode == id ? nil : id }
-    func setExpanded(_ value: Bool) { expanded = value }
+    func setExpanded(_ value: Bool) {
+        expanded = value
+        if value { expansionRequest += 1 }
+    }
     @discardableResult func copy(_ source: String, to board: NSPasteboard? = .general) -> NSPasteboardItem {
         CopyFeedback.write(source, to: board)
     }
     func displayed(for key: DiagramRequest?) -> DiagramResult? {
         guard let key else { return result }
         if requested == key, let result { return result }
-        return cache.cached(key) ?? (requested?.source == key.source ? result : nil)
+        if let cached = cache.cached(key) { return cached }
+        guard let requested, requested.source == key.source, requested.paper == key.paper,
+              requested.palette == key.palette else { return nil }
+        return result
     }
+
     func load(_ source: String, dark: Bool, palette: DiagramPalette = .auto) async {
+        await load(DiagramRequest(source: source, dark: dark, width: widthBucket, automatic: automatic, palette: palette))
+    }
+
+    func load(_ key: DiagramRequest) async {
         guard !Task.isCancelled else { return }
-        let key = DiagramRequest(source: source, dark: dark, width: widthBucket, automatic: automatic, palette: palette)
-        // A newly mounted pin inherits selection, including on its first cache miss.
-        if let previous = requested, previous.source != source {
+        let retrying = retryRequest
+        if let previous = requested, previous.source != key.source {
             selectedNode = nil
             result = nil
         }
         requested = key
-        if let hit = cache.cached(key) {
-            result = hit
-        } else {
-            let rendered = await cache.render(key)
-            guard !Task.isCancelled, key == requested, key.width == widthBucket, key.automatic == automatic else { return }
-            result = rendered
+        if retrying != nil {
+            await cache.invalidate(key)
+            guard !Task.isCancelled, key == requested else { return }
+            result = nil
         }
+        let rendered: DiagramResult
+        if let hit = cache.cached(key) { rendered = hit }
+        else { rendered = await cache.render(key) }
+        guard !Task.isCancelled, key == requested, key.width == widthBucket,
+              key.automatic == automatic, retrying == retryRequest else { return }
+        result = rendered
+        if retrying != nil { retryRequest = nil }
         adjustScale()
     }
     var selected: FlowNode? { result?.nodes.first { $0.id == selectedNode } }
@@ -295,303 +406,10 @@ func defaultReadingScale(availableWidth: Double, pageWidth: Double) -> Double {
     }
 }
 
-struct DiagramCard: View {
-    let source: String
-    let onPin: (() -> Void)?
-    let query: String
-    let fill: Bool
-    let paper: Paper
-    let isPinned, embeddedInPin: Bool
-    let board: NSPasteboard?
-    @StateObject private var state: DiagramPresentation
-    @AppStorage("pareo.diagramLayout") private var defaultLayout = DiagramLayoutMode.auto
-    private let usesDefault: Bool
-
-    init(source: String, onPin: (() -> Void)? = nil, state: DiagramPresentation? = nil,
-         query: String = "", fill: Bool = false, shared: DiagramSharedState? = nil,
-         cache: DiagramCache = .shared, paper: Paper = .system, isPinned: Bool = false,
-         embeddedInPin: Bool = false, board: NSPasteboard? = .general) {
-        self.source = source
-        self.onPin = onPin
-        self.query = query
-        self.fill = fill
-        self.paper = paper
-        self.isPinned = isPinned || embeddedInPin
-        self.embeddedInPin = embeddedInPin
-        self.board = board
-        self.usesDefault = state == nil
-        _state = StateObject(wrappedValue: state ?? DiagramPresentation(cache: cache, shared: shared))
-    }
-
-    var body: some View {
-        DiagramContent(source: source, state: state, query: query, fill: fill, paper: paper, board: board,
-                       isPinned: isPinned, embeddedInPin: embeddedInPin, onPin: onPin)
-            .padding(10)
-            .background(paper.surface, in: RoundedRectangle(cornerRadius: 10))
-            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(paper.border, lineWidth: 0.8) }
-            .onAppear { if usesDefault { state.applyDefault(defaultLayout, reset: false) } }
-            .onChange(of: defaultLayout) { _, layout in state.applyDefault(layout, reset: true) }
-            .sheet(isPresented: $state.expanded) {
-                DiagramDetail(source: source, state: state, query: query, paper: paper, board: board)
-            }
-    }
-}
-
-struct DiagramDetail: View {
-    let source: String
-    @ObservedObject var state: DiagramPresentation
-    @StateObject private var detail: DiagramPresentation
-    let query: String
-    let paper: Paper
-    let board: NSPasteboard?
-
-    init(source: String, state: DiagramPresentation, query: String = "",
-         paper: Paper = .system, board: NSPasteboard? = .general) {
-        self.source = source
-        self.state = state
-        self.query = query
-        self.paper = paper
-        self.board = board
-        _detail = StateObject(wrappedValue: state.detailPresentation())
-    }
-
-    var body: some View {
-        DiagramContent(source: source, state: detail, query: query, fill: true, paper: paper, board: board,
-                       closeDetail: { state.setExpanded(false) })
-            .padding(16).frame(minWidth: 700, idealWidth: 1080, minHeight: 560, idealHeight: 780)
-            .background(paper.background)
-    }
-}
-
-struct DiagramContent: View {
-    let source: String
-    @ObservedObject var state: DiagramPresentation
-    let query: String
-    let fill: Bool
-    let paper: Paper
-    let board: NSPasteboard?
-    var isPinned = false
-    var embeddedInPin = false
-    var onPin: (() -> Void)?
-    var closeDetail: (() -> Void)?
-    @Environment(\.colorScheme) private var scheme
-    @AppStorage("pareo.diagramPalette") private var palette = DiagramPalette.auto
-    @State private var measuredWidth = 0
-
-    private var dark: Bool { paper.isDark(scheme) }
-    private var key: DiagramRequest? {
-        guard measuredWidth > 0 else { return nil }
-        return DiagramRequest(source: source, dark: dark, width: state.widthBucket,
-                              automatic: state.automatic, palette: palette)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            let displayed = state.displayed(for: key)
-            toolbar(displayed)
-            if let result = displayed {
-                if result.data != nil, !state.showSource {
-                    DiagramSurface(result: result, scale: state.scale, canvas: palette.theme(dark: dark).canvas,
-                                   selected: state.selectedNode, query: query, onNode: state.select, onZoom: state.zoom,
-                                   onDeselect: { state.select(nil) }, onDoubleClick: state.toggleActualSize,
-                                   embeddedInPin: embeddedInPin)
-                        .frame(height: fill ? nil : min(600, max(120, (result.pageHeight ?? 350) * state.scale + 16)))
-                        .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                    if !result.nodes.isEmpty { tracking(result.nodes) }
-                } else {
-                    ScrollView(fill ? [.vertical, .horizontal] : .horizontal) {
-                        Text(highlighted(AttributedString(source), query: query))
-                            .font(.system(.body, design: .monospaced)).textSelection(.enabled)
-                            .padding(8)
-                    }.frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil, alignment: .topLeading)
-                }
-                ForEach(Array(result.diagnostics.enumerated()), id: \.offset) { _, message in
-                    diagnostic(message)
-                }
-            } else {
-                Color.clear.frame(maxWidth: .infinity, minHeight: 100, maxHeight: fill ? .infinity : 100)
-                    .overlay { if measuredWidth > 0 { ProgressView().controlSize(.small) } }
-            }
-        }
-        .foregroundStyle(paper.ink)
-        .onGeometryChange(for: Int.self, of: { Int($0.size.width) }) { width in
-            measuredWidth = width
-            state.resize(width)
-        }
-        .task(id: key) { if let key { await state.load(key.source, dark: key.dark, palette: key.palette) } }
-    }
-
-    @ViewBuilder private func diagnostic(_ message: String) -> some View {
-        if message.hasPrefix("info:") {
-            Label(message.dropFirst(5).trimmingCharacters(in: .whitespaces), systemImage: "info.circle")
-                .font(.caption).foregroundStyle(paper.secondaryInk)
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(paper.secondaryInk.opacity(0.08), in: Capsule())
-        } else {
-            let color = message.hasPrefix("error:") ? Color.red : Color.orange
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .font(.callout).foregroundStyle(paper.ink).textSelection(.enabled)
-                .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
-                .overlay(alignment: .leading) { Capsule().fill(color).frame(width: 3) }
-        }
-    }
-
-    private var typeLabel: String {
-        if embeddedInPin { return "固定图形" }
-        guard measuredWidth >= 595 else { return "Mermaid" }
-        let header = source.prefix(100).trimmingCharacters(in: .whitespacesAndNewlines)
-        if header.hasPrefix("flowchart") || header.hasPrefix("graph") { return "Mermaid · 流程图" }
-        if header.hasPrefix("sequenceDiagram") { return "Mermaid · 时序图" }
-        if header.hasPrefix("classDiagram") { return "Mermaid · 类图" }
-        if header.hasPrefix("stateDiagram") { return "Mermaid · 状态图" }
-        return "Mermaid"
-    }
-
-    private func toolbar(_ displayed: DiagramResult?) -> some View {
-        let compact = measuredWidth < 595
-        let narrow = measuredWidth < (displayed?.repaired == true ? 390 : 355)
-        let hasGraphic = displayed?.data != nil
-        let viewingSource = state.showSource || !hasGraphic
-        return HStack(spacing: narrow ? 6 : 9) {
-            if embeddedInPin || measuredWidth >= 265 {
-                Text(typeLabel).font(.caption.weight(.semibold))
-                    .foregroundStyle(embeddedInPin ? paper.accent : paper.secondaryInk)
-                    .lineLimit(1)
-                    .accessibilityIdentifier(embeddedInPin ? "diagram.pinned.title" : "diagram.title")
-            }
-            if displayed?.repaired == true {
-                Text("兼容显示").font(.caption).foregroundStyle(.orange)
-                    .padding(.horizontal, 5).padding(.vertical, 2)
-                    .background(Color.orange.opacity(0.10), in: Capsule())
-            }
-            Spacer(minLength: 0)
-            if !narrow || measuredWidth >= 265 {
-                zoomButtons.disabled(viewingSource)
-            }
-            if narrow {
-                Menu {
-                    Button(state.automatic ? "作者方向" : "自动布局") { state.toggleAutomatic() }
-                    Button("适宽") { state.fit() }.disabled(viewingSource)
-                    Button("实际大小") { state.actualSize() }.disabled(viewingSource)
-                    Button(state.showSource ? "图形" : "源码") { state.toggleSource() }.disabled(!hasGraphic)
-                    if measuredWidth < 265 {
-                        Button("放大") { state.zoom(0.25) }.disabled(viewingSource)
-                        Button("缩小") { state.zoom(-0.25) }.disabled(viewingSource)
-                    }
-                } label: { Image(systemName: "ellipsis.circle") }
-                    .menuIndicator(.hidden).fixedSize().help("更多图形操作")
-            } else {
-                option(state.automatic ? "自动布局" : "作者方向", icon: "rectangle.3.group",
-                       active: state.automatic, compact: compact, action: state.toggleAutomatic)
-                    .accessibilityIdentifier("diagram.layout")
-                option("适宽", icon: "arrow.left.and.right", active: state.fitting, compact: compact, action: state.fit)
-                    .disabled(viewingSource).accessibilityIdentifier("diagram.fit")
-                option(state.showSource ? "图形" : "源码", icon: "chevron.left.forwardslash.chevron.right",
-                       active: state.showSource, compact: compact, action: state.toggleSource)
-                    .disabled(!hasGraphic).accessibilityIdentifier("diagram.source")
-            }
-            CopyButton(text: source, title: compact ? "" : "复制源码", board: board)
-            if let onPin {
-                Button(action: onPin) {
-                    HStack(spacing: 4) {
-                        Image(systemName: isPinned ? "pin.fill" : "pin")
-                        if embeddedInPin && !compact { Text("取消固定") }
-                    }.foregroundStyle(isPinned ? paper.accent : paper.secondaryInk)
-                }
-                .accessibilityLabel(isPinned ? "取消固定" : "固定图形")
-                .accessibilityIdentifier(embeddedInPin ? "diagram.unpin" : "diagram.pin")
-                .help(isPinned ? "取消固定" : "固定图形")
-            }
-            if let closeDetail {
-                Button("关闭", action: closeDetail).keyboardShortcut(.cancelAction)
-                    .accessibilityIdentifier("diagram.close").help("关闭 Esc")
-            } else {
-                Button { state.setExpanded(true) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                    .accessibilityIdentifier("diagram.expand").help("全屏查看")
-            }
-        }
-        .font(.callout).buttonStyle(.borderless).controlSize(.small).lineLimit(1)
-        .frame(minHeight: 24)
-    }
-
-    private func option(_ title: String, icon: String, active: Bool, compact: Bool,
-                        action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Group {
-                if compact { Image(systemName: icon) }
-                else { Text(title) }
-            }
-            .padding(.horizontal, 6).padding(.vertical, 4)
-            .foregroundStyle(active ? paper.accent : paper.secondaryInk)
-            .background(paper.accent.opacity(active ? 0.11 : 0), in: RoundedRectangle(cornerRadius: 5))
-        }
-        .buttonStyle(.plain).help(title).accessibilityLabel(title)
-    }
-
-    private var zoomButtons: some View {
-        HStack(spacing: 4) {
-            Button { state.zoom(-0.25) } label: { Image(systemName: "minus") }
-                .accessibilityIdentifier("diagram.zoomOut").accessibilityLabel("缩小图形")
-                .help("缩小").disabled(state.scale <= 0.15)
-            Button("\(Int((state.scale * 100).rounded()))%") { state.actualSize() }
-                .accessibilityIdentifier("diagram.actualSize")
-                .font(.caption.monospacedDigit()).frame(width: 38).help("实际大小")
-            Button { state.zoom(0.25) } label: { Image(systemName: "plus") }
-                .accessibilityIdentifier("diagram.zoomIn").accessibilityLabel("放大图形")
-                .help("放大").disabled(state.scale >= 4)
-        }
-    }
-
-    private func tracking(_ nodes: [FlowNode]) -> some View {
-        HStack(spacing: 6) {
-            if state.selected != nil && measuredWidth >= 520 { Text("当前节点") }
-            let menu = Menu {
-                Button("取消选择") { state.select(nil) }
-                Divider()
-                ForEach(nodes) { node in
-                    Button(node.label) { state.selectedNode = node.id }
-                }
-            } label: {
-                Label(state.selected?.label ?? "追踪节点", systemImage: "scope").lineLimit(1)
-            }
-            .menuStyle(.borderlessButton)
-            ViewThatFits(in: .horizontal) {
-                menu.fixedSize()
-                menu
-            }
-            .frame(maxWidth: min(150, max(92, Double(measuredWidth) * 0.32)), alignment: .leading)
-            .accessibilityLabel(state.selected.map { "当前节点 \($0.label)" } ?? "追踪节点")
-            if state.selected != nil {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
-                        chips("上游", direction: "up", nodes: state.upstream)
-                        chips("下游", direction: "down", nodes: state.downstream)
-                    }
-                }.scrollIndicators(.hidden)
-                Button { state.select(nil) } label: { Image(systemName: "xmark.circle.fill") }
-                    .help("清除节点选择").accessibilityLabel("清除节点选择").accessibilityIdentifier("diagram.clear")
-            }
-        }
-        .buttonStyle(.plain).font(.caption).foregroundStyle(paper.secondaryInk)
-    }
-
-    private func chips(_ title: String, direction: String, nodes: [FlowNode]) -> some View {
-        HStack(spacing: 4) {
-            Text(title)
-            if nodes.isEmpty { Text("无") }
-            ForEach(nodes) { node in
-                Button { state.select(node.id) } label: {
-                    Text(node.label).foregroundStyle(paper.accent)
-                        .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(paper.accent.opacity(0.09), in: Capsule())
-                }
-                .help("追踪 \(node.label)")
-                .accessibilityIdentifier("diagram.\(direction).\(node.id)")
-            }
-        }
-    }
+struct DiagramOptions: Equatable {
+    var layout = DiagramLayoutMode.auto
+    var palette = DiagramPalette.auto
+    var fit = DiagramFit.protectLabels
 }
 
 /// The AppKit view is flipped. PDF page coordinates below use the top left,
@@ -620,12 +438,16 @@ struct DiagramGeometry {
     override var isOpaque: Bool { true }
     private var page: CGPDFPage?
     private(set) var result: DiagramResult?
-    private var scale: CGFloat = 1
+    private(set) var scale: CGFloat = 1
     private var canvas: NSColor = .white
     private(set) var selected: String?
     private(set) var matches = Set<String>()
     private var related = Set<String>()
     private var query = ""
+    private var searchOptions = SearchOptions()
+    private var paper = Paper.system
+    private var currentHit: Int?
+    private(set) var currentNode: String?
     private var reveal: DiagramRect?
     private var start: (point: CGPoint, scroll: CGPoint)?
     private var dragged = false
@@ -636,27 +458,44 @@ struct DiagramGeometry {
     var pageSize: CGSize {
         CGSize(width: (result?.pageWidth ?? 0) * scale, height: (result?.pageHeight ?? 0) * scale)
     }
-    private var offset: CGPoint {
+    var offset: CGPoint {
         CGPoint(x: max(0, (bounds.width - pageSize.width)/2), y: max(0, (bounds.height - pageSize.height)/2))
     }
     var geometry: DiagramGeometry? {
         result?.transform.map { DiagramGeometry(transform: $0, offset: offset, scale: scale) }
     }
-    func configure(_ value: DiagramResult, scale: Double, canvas: NSColor, selected: String?, query: String) {
+    func configure(_ value: DiagramResult, scale: Double, canvas: NSColor, selected: String?, query: String,
+                   searchOptions: SearchOptions = .init(), currentHit: Int? = nil, paper: Paper = .system) {
         let changedPage = value.data != result?.data
         if changedPage { page = value.data.flatMap(DiagramResult.page) }
         let nodes = value.nodes
         let node = nodes.first { $0.id == selected }
-        if let node {
-            related = node.upstream(in: nodes).union(node.downstream(in: nodes))
-        } else { related = [] }
-        if changedPage || query != self.query {
-            let found = query.isEmpty ? [] : nodes.filter { $0.label.localizedStandardContains(query) }
-            matches = Set(found.map(\.id))
-            reveal = found.first?.frame ?? node?.frame
+        if changedPage || selected != self.selected {
+            if let node {
+                related = node.upstream(in: nodes).union(node.downstream(in: nodes))
+            } else { related = [] }
+        }
+        if changedPage || query != self.query || searchOptions != self.searchOptions || currentHit != self.currentHit {
+            var index = 0
+            matches.removeAll()
+            currentNode = nil
+            if !query.isEmpty {
+                for item in nodes {
+                    let count = SearchGroup.occurrences(query, in: item.label, options: searchOptions)
+                    guard count > 0 else { continue }
+                    matches.insert(item.id)
+                    if let currentHit, (index..<(index + count)).contains(currentHit) { currentNode = item.id }
+                    index += count
+                }
+            }
+            reveal = nodes.first { $0.id == currentNode }?.frame ?? nodes.first { matches.contains($0.id) }?.frame
+            if changedPage && reveal == nil { reveal = node?.frame }
         } else if selected != self.selected {
             reveal = node?.frame
         }
+        self.currentHit = currentHit
+        self.paper = paper
+        self.searchOptions = searchOptions
         result = value
         self.scale = scale
         self.canvas = canvas
@@ -686,14 +525,31 @@ struct DiagramGeometry {
             guard let frame = node.frame else { continue }
             let rect = geometry.rect(frame)
             if matches.contains(node.id) {
-                cg.setFillColor(NSColor.systemYellow.withAlphaComponent(0.32).cgColor)
+                let current = currentNode == node.id
+                let color = NSColor(current ? paper.searchCurrent : paper.searchNormal)
+                cg.setFillColor(color.withAlphaComponent(0.4).cgColor)
                 cg.fill(rect)
+                if current {
+                    cg.setStrokeColor(NSColor(paper.ink).cgColor)
+                    cg.setLineWidth(2)
+                    cg.stroke(rect.insetBy(dx: 1, dy: 1))
+                }
             }
             guard let selected else { continue }
             if node.id == selected || related.contains(node.id) {
-                cg.setStrokeColor((node.id == selected ? NSColor.systemOrange : NSColor.systemTeal).cgColor)
-                cg.setLineWidth(node.id == selected ? 3 : 2)
-                cg.stroke(rect.insetBy(dx: -2, dy: -2))
+                let current = node.id == selected
+                let accent = NSColor.controlAccentColor
+                let ring = CGPath(roundedRect: rect.insetBy(dx: -1.5, dy: -1.5),
+                                  cornerWidth: 6, cornerHeight: 6, transform: nil)
+                if current {
+                    cg.setFillColor(accent.withAlphaComponent(0.12).cgColor)
+                    cg.addPath(ring)
+                    cg.fillPath()
+                }
+                cg.setStrokeColor(accent.withAlphaComponent(current ? 1 : 0.5).cgColor)
+                cg.setLineWidth(current ? 2.5 : 1)
+                cg.addPath(ring)
+                cg.strokePath()
             } else if !matches.contains(node.id) {
                 cg.setFillColor(canvas.withAlphaComponent(0.64).cgColor)
                 cg.fill(rect)
@@ -743,7 +599,7 @@ struct DiagramGeometry {
         switch (event.clickCount, id) {
         case (1, let id?): onNode?(id)
         case (1, nil): onDeselect?()
-        case (2, nil): onDoubleClick?()
+        case (2, _): onDoubleClick?()
         default: break
         }
     }
@@ -772,6 +628,28 @@ struct DiagramGeometry {
         documentView = canvas
     }
     required init?(coder: NSCoder) { nil }
+    // A stacked inspector can temporarily fit the whole diagram horizontally.
+    // AppKit then resets the scroll origin to zero. Remember each scrollable
+    // axis in PDF coordinates for the return to the side-by-side arrangement.
+    private var pan = CGPoint.zero
+    private var resizing = false
+    override func setFrameSize(_ newSize: NSSize) {
+        guard newSize != frame.size, !resizing, canvas.result != nil else {
+            super.setFrameSize(newSize)
+            return
+        }
+        resizing = true
+        defer { resizing = false }
+        let old = documentVisibleRect
+        if !old.isEmpty {
+            if canvas.pageSize.width > old.width + 0.5 { pan.x = old.minX / canvas.scale }
+            if canvas.pageSize.height > old.height + 0.5 { pan.y = old.minY / canvas.scale }
+        }
+        super.setFrameSize(newSize)
+        resizeCanvas()
+        canvas.scroll(CGPoint(x: pan.x * canvas.scale, y: pan.y * canvas.scale))
+    }
+
     override func tile() {
         super.tile()
         resizeCanvas()
@@ -782,15 +660,46 @@ struct DiagramGeometry {
         if canvas.frame.size != size { canvas.setFrameSize(size); canvas.needsDisplay = true }
         canvas.revealPendingNode()
     }
+    // Keep the PDF point beneath the pointer at the same screen position.
+    // Keyboard zoom instead uses the selected node or the viewport centre.
+    private var pointer: CGPoint?
+    func configure(_ surface: DiagramSurface) {
+        let old = documentVisibleRect
+        var zoom: (point: CGPoint, screen: CGPoint)?
+        if surface.scale != canvas.scale, !old.isEmpty, canvas.result != nil {
+            let selected = canvas.result?.nodes.first { $0.id == canvas.selected }?.frame
+            let rect = selected.flatMap { canvas.geometry?.rect($0) }
+            let center = rect.map { CGPoint(x: $0.midX, y: $0.midY) }.flatMap { old.contains($0) ? $0 : nil }
+            let pivot = pointer ?? center ?? CGPoint(x: old.midX, y: old.midY)
+            let point = CGPoint(x: (pivot.x - canvas.offset.x) / canvas.scale,
+                                y: (pivot.y - canvas.offset.y) / canvas.scale)
+            zoom = (point, CGPoint(x: pivot.x - old.minX, y: pivot.y - old.minY))
+        }
+        pointer = nil
+        canvas.configure(surface.result, scale: surface.scale, canvas: surface.canvas,
+                         selected: surface.selected, query: surface.query,
+                         searchOptions: surface.searchOptions, currentHit: surface.currentHit, paper: surface.paper)
+        resizeCanvas()
+        if let zoom {
+            let point = CGPoint(x: canvas.offset.x + zoom.point.x * surface.scale - zoom.screen.x,
+                                y: canvas.offset.y + zoom.point.y * surface.scale - zoom.screen.y)
+            canvas.scroll(point)
+        }
+    }
+
     override func scrollWheel(with event: NSEvent) {
         if event.modifierFlags.contains(.command) {
+            pointer = canvas.convert(event.locationInWindow, from: nil)
             onZoom?(event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 0.005 : 0.12))
         } else if abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX),
                   canvas.pageSize.height <= contentSize.height + 0.5 {
             nextResponder?.scrollWheel(with: event)
         } else { super.scrollWheel(with: event) }
     }
-    override func magnify(with event: NSEvent) { onZoom?(event.magnification) }
+    override func magnify(with event: NSEvent) {
+        pointer = canvas.convert(event.locationInWindow, from: nil)
+        onZoom?(event.magnification)
+    }
 }
 
 struct DiagramSurface: NSViewRepresentable {
@@ -804,17 +713,19 @@ struct DiagramSurface: NSViewRepresentable {
     var onDeselect: (() -> Void)? = nil
     var onDoubleClick: (() -> Void)? = nil
     var embeddedInPin = false
+    var searchOptions = SearchOptions()
+    var currentHit: Int?
+    var paper = Paper.system
 
     func makeNSView(context: Context) -> DiagramScrollView { DiagramScrollView(frame: .zero) }
     func updateNSView(_ view: DiagramScrollView, context: Context) {
-        view.canvas.configure(result, scale: scale, canvas: canvas, selected: selected, query: query)
+        view.configure(self)
         view.setAccessibilityIdentifier(embeddedInPin ? "diagram.pinned.canvas" : "diagram.canvas")
         view.canvas.setAccessibilityIdentifier(embeddedInPin ? "diagram.pinned.canvas" : "diagram.canvas")
         view.onNode = onNode
         view.onZoom = onZoom
         view.onDeselect = onDeselect
         view.onDoubleClick = onDoubleClick
-        view.resizeCanvas()
     }
 }
 

@@ -6,326 +6,287 @@ import PareoCore
 
 struct ReaderWindow: View {
     @StateObject private var model: ReaderModel
-    private let initialURL: URL?
-    init(model: ReaderModel = ReaderModel(), initialURL: URL? = nil) {
-        _model = StateObject(wrappedValue: model)
-        self.initialURL = initialURL
-    }
-    @AppStorage("pareo.paper") private var paperChoice = Paper.system
     @Environment(\.colorScheme) private var scheme
-    private var paper: Paper { paperChoice == .system ? (scheme == .dark ? .night : .white) : paperChoice }
-    @AppStorage("pareo.font") private var font = 16.0
-    @AppStorage("pareo.width") private var width = 1000.0
-    @State private var narrowDrawer = false
-    @State private var isDropTargeted = false
-    @State private var appearance = false
-    @State private var statusAppearance = false
+    @State private var dragStart: CGFloat?
+    @State private var inspectorWidth: CGFloat = 438
+    @State private var inspectorDragStart: CGFloat?
+
+    init(model: ReaderModel = ReaderModel()) {
+        _model = StateObject(wrappedValue: model)
+    }
+
+    init(coordinator: SessionCoordinator, id: UUID?) {
+        _model = StateObject(wrappedValue: coordinator.session(for: id))
+    }
+
+    private var paper: Paper {
+        model.effectivePaper == .system ? (scheme == .dark ? .night : .white) : model.effectivePaper
+    }
 
     var body: some View {
+        Group {
+            // NSToolbar shares customization among all windows with an identifier.
+            // Never insert the welcome-only button into a live reader's toolbar family.
+            if model.document == nil {
+                shell.toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("打开…", systemImage: "folder") { model.choose() }.labelStyle(.titleAndIcon)
+                            .help(model.coordinator.commands.help(.open)).accessibilityIdentifier("welcome.toolbar.open")
+                    }
+                }
+            } else {
+                shell.toolbar(id: "pareo.reader.toolbar") { controls }
+            }
+        }
+            .background(ReaderHost(model: model))
+            .background(Color(nsColor: .windowBackgroundColor))
+            .environment(\.readerToast, { [weak model] message in model?.showToast(message) })
+            .environment(\.openURL, OpenURLAction { url in
+                switch model.follow(url) {
+                case .handled: .handled
+                case .external: .systemAction
+                case .rejected: .discarded
+                }
+            })
+            .navigationTitle(model.documentTitle)
+            .navigationSubtitle(model.subtitle)
+            .toolbar(model.isFocusMode ? .hidden : .automatic, for: .windowToolbar)
+            .focusedSceneObject(model)
+            .onOpenURL { url in
+                guard url.isFileURL else { return }
+                if model.busy, model.pendingURL != url {
+                    model.coordinator.open([url], from: model, preserveCurrent: true)
+                } else { model.open(url) }
+            }
+            .onChange(of: model.openURL) { _, _ in model.narrowDrawer = false }
+            .onExitCommand {
+                guard NSApp.keyWindow?.sheetParent == nil,
+                      (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return }
+                model.handleEscape()
+            }
+            .task(id: model.searchRequest) { await model.refreshSearch() }
+            .task(id: model.openURL) { if let url = model.openURL { await model.watch(url) } }
+            .modifier(ReaderKeyAliases(model: model))
+            .modifier(ScenarioHost(model: model))
+    }
+
+    private var shell: some View {
         GeometryReader { geometry in
             let narrow = geometry.size.width < 840
+            let width = !narrow && model.showSidebar && !model.isFocusMode ? model.sidebarWidth : 0
             ZStack(alignment: .leading) {
                 HStack(spacing: 0) {
-                    if !narrow && model.showOutline && model.document != nil { sidebar }
-                    mainArea(horizontal: geometry.size.width >= 920)
-                }.accessibilityHidden((narrow && narrowDrawer) || model.commandPalette)
-                if narrow && narrowDrawer {
-                    Button { narrowDrawer = false } label: {
-                        Color.black.opacity(0.22).contentShape(Rectangle())
+                    if width > 0 { sidebar.overlay(alignment: .trailing) { resizeHandle } }
+                    mainArea(available: geometry.size.width - width)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                if narrow && model.narrowDrawer {
+                    Button { model.narrowDrawer = false } label: {
+                        Color.black.opacity(0.13).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel("收起侧栏").accessibilityIdentifier("reader.drawer")
-                    sidebar.background(paper.sidebarBackground.shadow(color: .black.opacity(0.13), radius: 18, x: 5))
-                        .accessibilityElement(children: .contain).accessibilityHidden(model.commandPalette)
-                        .transition(.move(edge: .leading))
+                    sidebar.shadow(color: .black.opacity(0.13), radius: 18, x: 5)
+                        .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
                 }
-                if model.commandPalette { QuickSwitcherOverlay(model: model, paper: paper) }
-                if isDropTargeted {
-                    RoundedRectangle(cornerRadius: 14).fill(paper.accent.opacity(0.08))
-                        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(paper.accent.opacity(0.7), lineWidth: 3) }
-                        .padding(7).allowsHitTesting(false)
+                if model.commandPalette {
+                    QuickOpenView(model: model)
                 }
             }
-            .animation(.easeOut(duration: 0.2), value: narrowDrawer)
-            .onChange(of: narrow, initial: true) { _, value in
-                model.setNarrow(value)
-                narrowDrawer = false
+            .overlay(alignment: .bottomTrailing) {
+                if model.isFocusMode {
+                    Text("Esc 退出专注").font(.system(size: 11)).foregroundStyle(paper.muted)
+                        .padding(22).allowsHitTesting(false).accessibilityIdentifier("reader.focus.exit")
+                }
             }
-            .onChange(of: model.drawerRequest) { _, _ in
-                if narrow { narrowDrawer = model.requestToggle ? !narrowDrawer : true }
+            .overlay(alignment: .topTrailing) { notices.padding(.trailing, 24).padding(.top, model.search ? 72 : 10) }
+            // A customized toolbar may no longer contain Aa. Keep the menu's anchor available.
+            .overlay(alignment: .topTrailing) {
+                Color.clear.frame(width: 1, height: 1)
+                    .popover(isPresented: $model.showAppearance) { AppearancePopover(model: model) }
+                    .padding(.trailing, 32)
             }
-        }
-        .background(paper.background).foregroundStyle(paper.ink).tint(paper.accent)
-        .preferredColorScheme(paperChoice.scheme)
-        .environment(\.readerToast, { [weak model] message in model?.showToast(message) })
-        .environment(\.openURL, OpenURLAction { url in
-            switch model.follow(url) {
-            case .handled: .handled
-            case .external: .systemAction
-            case .rejected: .discarded
-            }
-        })
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted, perform: drop)
-        .navigationTitle(model.openURL?.lastPathComponent ?? "Pareo")
-        .navigationSubtitle(model.subtitle)
-        .toolbar { controls }
-        .focusedSceneObject(model)
-        .onOpenURL { model.open($0) }
-        .onAppear { if model.openURL == nil, let initialURL { model.open(initialURL) } }
-        .onChange(of: model.openURL) { _, _ in narrowDrawer = false }
-        .onExitCommand {
-            guard !appearance, !statusAppearance, NSApp.keyWindow?.sheetParent == nil,
-                  (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return }
-            if narrowDrawer && !model.commandPalette && !model.search { narrowDrawer = false }
-            else { model.handleEscape() }
-        }
-        .task(id: model.query) { await model.refreshSearch() }
-        .task(id: model.openURL) { if let url = model.openURL { await model.watch(url) } }
-        .modifier(ScenarioHost(model: model))
-    }
-
-    private func drop(_ providers: [NSItemProvider]) -> Bool {
-        guard let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) })
-        else { return false }
-        provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { [weak model] data, _ in
-            guard let data, let url = URL(dataRepresentation: data, relativeTo: nil) else { return }
-            Task { @MainActor in model?.handleDroppedURLs([url]) }
-        }
-        return true
-    }
-
-    private var sidebar: some View {
-        ReaderSidebar(model: model, position: model.position, paper: paper) { narrowDrawer = false }
-    }
-
-    @ToolbarContentBuilder private var controls: some ToolbarContent {
-        ToolbarItemGroup(placement: .navigation) {
-            Button("切换侧栏", systemImage: "sidebar.left", action: model.toggleOutline)
-                .disabled(model.document == nil).help("侧栏 ⌘J").accessibilityIdentifier("reader.sidebar")
-            Button("后退", systemImage: "chevron.left", action: model.back)
-                .disabled(!model.canGoBack).help("后退 ⌘[").accessibilityIdentifier("reader.back")
-            Button("前进", systemImage: "chevron.right", action: model.forward)
-                .disabled(!model.canGoForward).help("前进 ⌘]").accessibilityIdentifier("reader.forward")
-        }
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button("快速跳转", systemImage: "rectangle.and.text.magnifyingglass") { model.commandPalette = true }
-                .help("快速跳转 ⌘P").accessibilityIdentifier("reader.quick")
-            Button("查找", systemImage: "magnifyingglass", action: model.beginSearch)
-                .help("查找 ⌘F").disabled(model.document == nil).accessibilityIdentifier("reader.find")
-            Button("重读", systemImage: "arrow.clockwise") { model.reload() }
-                .help("重读 ⌘R").disabled(model.openURL == nil || model.busy).accessibilityIdentifier("reader.reload")
-            Button("打开文档", systemImage: "folder") { model.choose() }.help("打开文档 ⌘O")
-            Button("Aa") { appearance.toggle() }.help("阅读外观")
-                .accessibilityIdentifier("reader.appearance").popover(isPresented: $appearance) { AppearancePopover() }
-            SettingsLink { Image(systemName: "gearshape") }.help("阅读设置 ⌘,")
-        }
-    }
-
-    private func mainArea(horizontal: Bool) -> some View {
-        VStack(spacing: 0) {
-            if let document = model.document {
-                pane(document, horizontal: horizontal)
-                ReaderStatusBar(model: model, position: model.position, paper: paper, font: font,
-                                showingAppearance: $statusAppearance)
-            } else {
-                WelcomeView(model: model, paper: paper)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .bottom) {
-            VStack(spacing: 8) {
-                if model.busy { LoadingIndicator() }
+            .overlay(alignment: .bottom) {
                 if let toast = model.toast {
                     Label(toast.message, systemImage: toast.icon)
                         .padding(.horizontal, 14).padding(.vertical, 8)
                         .background(.regularMaterial, in: Capsule()).shadow(color: .black.opacity(0.09), radius: 6)
-                        .transition(.opacity).allowsHitTesting(false)
+                        .padding(.bottom, 28).allowsHitTesting(false)
                 }
-                if let error = model.error {
+            }
+            .overlay { if model.dropCount > 0 { dropOverlay.allowsHitTesting(false) } }
+            .overlay {
+                if model.editPrompt != nil {
+                    Color(red: 48 / 255, green: 52 / 255, blue: 58 / 255).opacity(0.24)
+                        .accessibilityHidden(true)
+                }
+            }
+            .onDrop(of: [.fileURL], delegate: ReaderDropDelegate(model: model, count: $model.dropCount))
+            .onChange(of: narrow, initial: true) { _, value in model.setNarrow(value) }
+        }
+    }
+
+    private var sidebar: some View {
+        ReaderSidebar(model: model, position: model.position, state: model.sidebarState) { model.narrowDrawer = false }
+            .frame(width: model.sidebarWidth)
+    }
+
+    private var resizeHandle: some View {
+        Color.clear.frame(width: 7).contentShape(Rectangle())
+            .onHover { inside in
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    let initial = dragStart ?? model.sidebarWidth
+                    dragStart = initial
+                    model.sidebarWidth = initial + value.translation.width
+                }
+                .onEnded { _ in dragStart = nil })
+            .accessibilityLabel("调整侧栏宽度")
+            .accessibilityAdjustableAction { direction in model.sidebarWidth += direction == .increment ? 10 : -10 }
+    }
+
+    @ToolbarContentBuilder private var controls: some CustomizableToolbarContent {
+        let commands = model.coordinator.commands
+        ToolbarItem(id: "reader.sidebar", placement: .navigation) {
+            Button("切换侧栏", systemImage: "sidebar.left", action: model.toggleOutline)
+                .help(commands.help(.toggleSidebar)).accessibilityIdentifier("reader.sidebar")
+        }
+        ToolbarItem(id: "reader.back", placement: .navigation) {
+            Button("后退", systemImage: "chevron.left", action: model.back)
+                .disabled(!model.canGoBack).help(commands.help(.back)).accessibilityIdentifier("reader.back")
+        }
+        ToolbarItem(id: "reader.forward", placement: .navigation) {
+            Button("前进", systemImage: "chevron.right", action: model.forward)
+                .disabled(!model.canGoForward).help(commands.help(.forward)).accessibilityIdentifier("reader.forward")
+        }
+        ToolbarItem(id: "reader.find", placement: .primaryAction) {
+            Button("查找", systemImage: "magnifyingglass", action: model.beginSearch)
+                .help(commands.help(.find)).accessibilityIdentifier("reader.find")
+        }
+        ToolbarItem(id: "reader.appearance", placement: .primaryAction) {
+            Button("Aa") { model.toolbarAppearance.toggle() }
+                .help(commands.help(.appearance)).accessibilityLabel("阅读外观")
+                .accessibilityIdentifier("reader.appearance")
+                .popover(isPresented: $model.toolbarAppearance) { AppearancePopover(model: model) }
+        }
+        ToolbarItem(id: "reader.open", placement: .primaryAction) {
+            Button("打开文档", systemImage: "folder") { model.choose() }.help(commands.help(.open))
+        }.defaultCustomization(.hidden)
+        ToolbarItem(id: "reader.quick", placement: .primaryAction) {
+            Button("快速打开", systemImage: "rectangle.and.text.magnifyingglass") { model.commandPalette = true }
+                .help(commands.help(.quickOpen))
+        }.defaultCustomization(.hidden)
+        ToolbarItem(id: "reader.reload", placement: .primaryAction) {
+            Button("重读当前文件", systemImage: "arrow.clockwise") { model.reload() }
+                .disabled(model.busy).help(commands.help(.reload))
+        }.defaultCustomization(.hidden)
+    }
+
+    @ViewBuilder private func mainArea(available: CGFloat) -> some View {
+        if let doc = model.document {
+            let stacked = available < 760
+            let width = min(inspectorWidth, max(320, available - 440))
+            // Changing the split axis must not replace either scroll view.
+            let split = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+            split {
+                SourceWorkspace(model: model, paper: paper, available: available) {
+                    if doc.kind == .plain {
+                        PlainTextView(model: model, paper: paper)
+                    } else {
+                        ReaderColumn(model: model, doc: doc, position: model.position, paper: paper).equatable()
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if let pinned = model.pinned, !model.isFocusMode && model.viewMode == .reading {
+                    DiagramInspector(model: model, block: pinned, paper: paper, stacked: stacked)
+                        .id(pinned.id)
+                        .frame(width: stacked ? nil : width, height: stacked ? 330 : nil)
+                        .overlay(alignment: .leading) {
+                            if !stacked { inspectorHandle(width: width, limit: min(480, available - 440)) }
+                        }
+                }
+            }
+        } else if model.busy || model.awaitingStartup {
+            ProgressView().controlSize(.small).accessibilityLabel("正在打开文档")
+        } else { WelcomeView(model: model).disabled(model.commandPalette || model.narrowDrawer) }
+    }
+
+    private func inspectorHandle(width: CGFloat, limit: CGFloat) -> some View {
+        Color.clear.frame(width: 7).contentShape(Rectangle())
+            .onHover { if $0 { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    let initial = inspectorDragStart ?? width
+                    inspectorDragStart = initial
+                    inspectorWidth = min(limit, max(320, initial - value.translation.width))
+                }
+                .onEnded { _ in inspectorDragStart = nil })
+            .accessibilityLabel("调整固定图形宽度")
+            .accessibilityAdjustableAction { direction in
+                inspectorWidth = min(limit, max(320, width + (direction == .increment ? 10 : -10)))
+            }
+    }
+
+    @ViewBuilder private var notices: some View {
+        if let error = model.openError {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.title3)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("无法打开 \(error.fileName)").font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1).truncationMode(.middle)
+                    Text(error.reason + (model.document == nil ? "" : "。当前文档保持不变。"))
+                        .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+                    Spacer(minLength: 0)
                     HStack {
-                        Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.red)
-                        Button("关闭", systemImage: "xmark", action: model.dismissError)
-                            .buttonStyle(.plain).labelStyle(.iconOnly).accessibilityIdentifier("reader.error.dismiss")
-                    }.padding(12).background(paper.elevatedSurface, in: RoundedRectangle(cornerRadius: 10))
-                        .shadow(color: .black.opacity(0.12), radius: 8).padding(.horizontal)
-                }
-            }.padding(.bottom, 42).animation(.easeOut(duration: 0.24), value: model.toast)
-        }
-    }
-
-    @ViewBuilder private func pane(_ doc: ReadingDocument, horizontal: Bool) -> some View {
-        let reader = ReaderPane(model: model, doc: doc, position: model.position, width: width, font: font,
-                                paper: paper, query: model.query, selection: model.selection,
-                                revision: model.revision, pinnedID: model.pinnedBlockID)
-            .overlay(alignment: .top) { ReadingProgressBar(position: model.position, accent: paper.accent) }
-            .overlay(alignment: .topTrailing) {
-                if model.search { FloatingSearchBar(model: model, paper: paper).padding(14) }
-            }
-        if let pinned = model.pinned {
-            let shared = model.diagramState(for: pinned)
-            let card = DiagramCard(source: pinned.text, onPin: { model.pin(nil) }, query: model.query, fill: true,
-                                   shared: shared, cache: model.cache, paper: paper, embeddedInPin: true)
-                .id(ObjectIdentifier(shared)).padding(8)
-            if horizontal {
-                HSplitView {
-                    reader.frame(minWidth: 320)
-                    card.frame(minWidth: 310)
-                }
-            } else {
-                VSplitView {
-                    reader.frame(minHeight: 160)
-                    card.frame(minHeight: 160)
-                }
-            }
-        } else { reader }
-    }
-}
-
-private struct LoadingIndicator: View {
-    @State private var visible = false
-    var body: some View {
-        Color.clear.frame(width: 18, height: 18)
-            .overlay { if visible { ProgressView().controlSize(.small) } }
-            .task {
-                do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
-                visible = true
-            }
-    }
-}
-
-private struct ReaderPane: View {
-    let model: ReaderModel
-    let doc: ReadingDocument
-    @ObservedObject var position: ReadingPosition
-    let width, font: Double
-    let paper: Paper
-    let query: String
-    let selection: (id: String, occurrence: Int)?
-    let revision: UUID
-    let pinnedID: String?
-
-    var body: some View {
-        GeometryReader { geometry in
-            let available = geometry.size.width - (geometry.size.width < 500 ? 32 : 72)
-            let column = max(100, width == 0 ? available : min(width, available))
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    ForEach(doc.blocks) { block in
-                        BlockView(block: block, document: doc, size: font, paper: paper, columnWidth: column,
-                                  query: query, currentHit: block.id == selection?.id ? selection?.occurrence : nil,
-                                  revision: revision, onPin: { model.togglePin(block) },
-                                  shared: block.kind == .diagram ? model.diagramState(for: block) : nil,
-                                  cache: model.cache, isPinned: block.id == pinnedID)
-                            .equatable().frame(maxWidth: .infinity, alignment: .leading)
+                        Button("重新选择…", action: error.chooseAgain).buttonStyle(.link)
+                        Spacer()
+                        Button("关闭", action: model.dismissError).buttonStyle(.plain)
+                            .accessibilityIdentifier("reader.error.dismiss")
                     }
-                }.scrollTargetLayout().frame(width: column)
-                    .padding(.top, 32).padding(.bottom, 70).frame(maxWidth: .infinity)
-            }.scrollPosition(id: $position.anchor, anchor: .top)
-        }
-    }
-}
-
-struct ReadingProgressBar: View {
-    @ObservedObject var position: ReadingPosition
-    let accent: Color
-    var body: some View {
-        GeometryReader { geometry in
-            Rectangle().fill(accent).frame(width: geometry.size.width * position.progress)
-        }.frame(height: 2).allowsHitTesting(false).accessibilityHidden(true)
-    }
-}
-
-struct ReaderStatusBar: View {
-    @ObservedObject var model: ReaderModel
-    @ObservedObject var position: ReadingPosition
-    let paper: Paper
-    let font: Double
-    @Binding var showingAppearance: Bool
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Text(position.activeHeadingTitle.isEmpty ? model.openURL?.lastPathComponent ?? "" : position.activeHeadingTitle)
-                .lineLimit(1).accessibilityIdentifier("status.chapter")
-                .contextMenu {
-                    Button("复制文件路径") { model.copyFilePath() }
-                    Button("在 Finder 中显示", action: model.revealInFinder)
                 }
-            Text("\(Int((position.progress * 100).rounded()))%").monospacedDigit()
-            Spacer()
-            Text("\(model.stats.wordCount) 字 · 约 \(model.stats.estimatedMinutes) 分钟")
-                .help("\(model.stats.characterCount) 个字符 · \(model.stats.headingCount) 个标题")
-                .accessibilityIdentifier("status.stats")
-            if model.stats.diagramCount > 0 {
-                Button("\(model.stats.diagramCount) 图") { model.selectSidebar(.outline) }
-                    .accessibilityIdentifier("status.diagrams")
-            }
-            Button("\(Int(font)) pt") { showingAppearance.toggle() }
-                .popover(isPresented: $showingAppearance) { AppearancePopover() }
-                .accessibilityIdentifier("status.appearance")
-        }.buttonStyle(.plain).font(.caption).foregroundStyle(paper.secondaryInk)
-            .padding(.horizontal, 16).frame(height: 28).background(paper.surface)
-            .overlay(alignment: .top) { Rectangle().fill(paper.border).frame(height: 0.6) }
-    }
-}
-
-struct WelcomeView: View {
-    @ObservedObject var model: ReaderModel
-    let paper: Paper
-
-    var body: some View {
-        GeometryReader { geometry in
-            ScrollView {
-                VStack(spacing: 22) {
-                    VStack(spacing: 9) {
-                        Image(systemName: "book.pages.fill").font(.system(size: 48))
-                            .symbolRenderingMode(.hierarchical).foregroundStyle(paper.accent)
-                        Text("Pareo").font(.system(size: 35, weight: .bold, design: .serif))
-                    }
-                    VStack(spacing: 12) {
-                        Button("打开文档…   ⌘O") { model.choose() }.buttonStyle(.borderedProminent)
-                            .controlSize(.large).accessibilityIdentifier("welcome.open")
-                        Text("拖拽 Markdown、Mermaid 或文本文件到窗口即可阅读")
-                            .font(.callout).foregroundStyle(paper.secondaryInk)
-                    }.frame(maxWidth: .infinity).padding(.vertical, 20)
-                        .background(paper.surface, in: RoundedRectangle(cornerRadius: 14))
-                        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(paper.secondaryInk.opacity(0.32),
-                                                                            style: StrokeStyle(dash: [5, 4])) }
-                    if !model.recentDocuments.isEmpty { recents }
-                    HStack(spacing: 14) {
-                        ForEach(["⌘O 打开", "⌘P 跳转", "⌘F 查找", "⌘J 侧栏", "⌘, 设置"], id: \.self) { Text($0) }
-                    }.font(.caption).foregroundStyle(paper.secondaryInk)
-                }.frame(maxWidth: 450).padding(26)
-                    .frame(maxWidth: .infinity, minHeight: geometry.size.height)
-            }
-        }
-    }
-    private var recents: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Text("最近打开").font(.headline)
+            }.padding(.horizontal, 16).padding(.vertical, 13)
+                .frame(width: 467, height: 104).noticeCard(radius: 10)
+        } else if let notice = model.reloadNotice {
+            HStack(spacing: 12) {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.title3)
+                Text(notice.message).fontWeight(.semibold)
                 Spacer()
-                Button("清空", action: model.clearRecents).foregroundStyle(paper.secondaryInk)
-                    .accessibilityIdentifier("recent.clear")
+                Button("查看更改", action: model.viewChanges).buttonStyle(.link).accessibilityIdentifier("reader.changes")
+            }.padding(.horizontal, 16).frame(width: 333, height: 51).noticeCard(radius: 8)
+                .task(id: notice.id) {
+                    do { try await Task.sleep(for: .seconds(6)) } catch { return }
+                    if model.reloadNotice?.id == notice.id { model.reloadNotice = nil }
+                }
+        } else if model.busy, model.document != nil, let url = model.pendingURL {
+            Label("正在打开 \(url.lastPathComponent)", systemImage: "doc")
+                .lineLimit(1).padding(12).noticeCard(radius: 8)
+        }
+    }
+
+    private var dropOverlay: some View {
+        RoundedRectangle(cornerRadius: 9)
+            .fill(Color.accentColor.opacity(0.06))
+            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Color.accentColor) }
+            .padding(8)
+            .overlay {
+                VStack(spacing: 10) {
+                    Image(systemName: "doc.badge.plus").font(.title2).foregroundStyle(Color.accentColor)
+                    Text("松开以打开 \(model.dropCount) 份文档").font(.system(size: 18, weight: .semibold))
+                    Text(model.preferences.multipleFileBehavior == .tabs ?
+                         "在新标签页打开，保留当前文档" : "在新窗口打开，保留当前文档")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }.frame(width: 358, height: 124).noticeCard(radius: 12)
             }
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(model.recentDocuments) { item in
-                        HStack(spacing: 12) {
-                            Button { model.openRecent(item) } label: {
-                                HStack {
-                                    Image(systemName: "doc.text").foregroundStyle(paper.accent)
-                                    Text(item.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                                    Spacer()
-                                    Text(item.url.deletingLastPathComponent().lastPathComponent)
-                                        .lineLimit(1).foregroundStyle(paper.secondaryInk).font(.caption)
-                                }.contentShape(Rectangle())
-                            }.help(item.url.path).accessibilityIdentifier("recent.\(item.url.lastPathComponent)")
-                            Button("移除", systemImage: "xmark") { model.removeRecent(item) }
-                                .labelStyle(.iconOnly).foregroundStyle(paper.secondaryInk)
-                                .accessibilityIdentifier("remove.\(item.url.lastPathComponent)")
-                        }.frame(height: 33)
-                    }
-                }.padding(.trailing, 6)
-            }.frame(height: min(165, CGFloat(model.recentDocuments.count) * 33))
-        }.buttonStyle(.plain)
     }
 }
+
+private extension View {
+    func noticeCard(radius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius)
+        return background(.regularMaterial, in: shape)
+            .overlay { shape.strokeBorder(Color(nsColor: .separatorColor)) }
+            .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+    }
+}
+
 #endif
