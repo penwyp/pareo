@@ -378,6 +378,8 @@ struct DiagramResult: Sendable, Codable {
     let nodes: [FlowNode]
     var pageWidth: Double? = nil
     var pageHeight: Double? = nil
+    var geometryWidth: Double? = nil
+    var geometryHeight: Double? = nil
 }
 actor DiagramCache {
     static let shared = DiagramCache(directory:FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask).first?.appendingPathComponent("Pareo/Diagrams",isDirectory:true))
@@ -387,7 +389,7 @@ actor DiagramCache {
     private var order: [String] = []
     private var bytes = 0
     func render(_ source: String, dark: Bool, width: Int = 1000, automatic: Bool = true) -> DiagramResult {
-        let key = "MermaidKit-2.13.0:layout-2:\(ProcessInfo.processInfo.operatingSystemVersionString):\(dark):\(width):\(automatic):" + source
+        let key = "MermaidKit-2.13.0:layout-3:\(ProcessInfo.processInfo.operatingSystemVersionString):\(dark):\(width):\(automatic):" + source
         if let cached = entries[key] { return cached }
         let name = SHA256.hash(data:Data(key.utf8)).map{String(format:"%02x",$0)}.joined()+".plist"
         if let file=directory?.appendingPathComponent(name),
@@ -402,6 +404,7 @@ actor DiagramCache {
         let choice = Diagrams.layout(source,width:Double(width),automatic:automatic,measure:MermaidRenderer.textMeasurer)
         let pdf = review.structuralLoss ? nil : MermaidRenderer.pdfData(source:choice.source, theme: DiagramTheme(prefersDark: dark))
         var result = DiagramResult(data:pdf, diagnostics:review.messages+choice.diagnostics, nodes:choice.nodes)
+        result.geometryWidth=choice.width;result.geometryHeight=choice.height
         if let pdf,let provider=CGDataProvider(data:pdf as CFData),
            let document=CGPDFDocument(provider),let page=document.page(at:1) {
             let box=page.getBoxRect(.mediaBox)
@@ -479,7 +482,9 @@ struct DiagramCard: View {
             }.buttonStyle(.borderless)
             if let result {
                 if let data = result.data, !showSource {
-                    NativePDF(data: data, scale: scale, selectedLabel: result.nodes.first(where:{$0.id==selectedNode})?.label).frame(height:min(600,max(120,(result.pageHeight ?? 350)*scale+16)))
+                    NativePDF(data:data,scale:scale,selectedLabel:result.nodes.first(where:{$0.id==selectedNode})?.label,
+                              nodes:result.nodes,geometryWidth:result.geometryWidth,geometryHeight:result.geometryHeight,
+                              onNode:{ selectedNode=$0 }).frame(height:min(600,max(120,(result.pageHeight ?? 350)*scale+16)))
                 } else { ScrollView(.horizontal) { Text(source).font(.system(.body, design: .monospaced)).textSelection(.enabled) } }
                 if !result.nodes.isEmpty {
                     HStack {
@@ -517,12 +522,17 @@ struct NativePDF: NSViewRepresentable {
     let data: Data
     let scale: Double
     var selectedLabel: String? = nil
-    func makeNSView(context: Context) -> PDFView {
-        let view = PDFView(); view.displayMode = .singlePageContinuous; view.displaysPageBreaks = false
+    var nodes:[FlowNode]=[]
+    var geometryWidth:Double?=nil
+    var geometryHeight:Double?=nil
+    var onNode:((String)->Void)?=nil
+    func makeNSView(context: Context) -> ClickablePDF {
+        let view = ClickablePDF(); view.displayMode = .singlePageContinuous; view.displaysPageBreaks = false
         view.autoScales = false; view.backgroundColor = .clear
         return view
     }
-    func updateNSView(_ view: PDFView, context: Context) {
+    func updateNSView(_ view: ClickablePDF, context: Context) {
+        view.nodes=nodes;view.geometryWidth=geometryWidth;view.geometryHeight=geometryHeight;view.onNode=onNode
         if context.coordinator.data != data {
             view.document = PDFDocument(data: data); context.coordinator.data = data
         }
@@ -539,6 +549,29 @@ struct NativePDF: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
     final class Coordinator { var data: Data?; var selectedLabel:String? }
 }
+@MainActor final class ClickablePDF: PDFView {
+    var nodes:[FlowNode]=[]
+    var geometryWidth:Double?
+    var geometryHeight:Double?
+    var onNode:((String)->Void)?
+    override func mouseDown(with event:NSEvent) {
+        let point=convert(event.locationInWindow,from:nil)
+        if event.clickCount==1,let page=page(for:point,nearest:false),
+           let width=geometryWidth,let height=geometryHeight,width>0,height>0 {
+            let bounds=page.bounds(for:.mediaBox)
+            if bounds.width>0,bounds.height>0,abs(Double(bounds.width/bounds.height)-width/height)<0.03 {
+                let p=convert(point,to:page)
+                let x=Double((p.x-bounds.minX)/bounds.width)*width
+                let y=Double((bounds.maxY-p.y)/bounds.height)*height
+                if let node=nodes.first(where:{$0.frame?.contains(x:x,y:y)==true}) {
+                    onNode?(node.id);return
+                }
+            }
+        }
+        super.mouseDown(with:event)
+    }
+}
+
 #else
 import Foundation
 @main struct UnsupportedApp { static func main() { print("Pareo App requires macOS.") } }

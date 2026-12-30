@@ -14,6 +14,7 @@ cat README.md | .build/release/pareo -
 bash scripts/build-native.sh       # macOS: dist/Pareo.app 与 dist/pareo
 open dist/Pareo.app
 dist/pareo --app README.md        # App 已注册后
+dist/pareo --graphics README.md   # Kitty/Ghostty 原生图形（macOS）
 ```
 
 可自行将 dist/pareo 加入 PATH，或设置 `alias pr=pareo`；安装脚本不覆盖任何系统命令或默认文件关联。
@@ -23,7 +24,7 @@ dist/pareo --app README.md        # App 已注册后
 - Swift Markdown / cmark-gfm 解析成共享的文档块。正文、代码、表格、图形统一栏宽；大文本在块级分段，文件读取和解析不占主线程。
 - MermaidKit 原生计算、PDF 矢量绘制；仅对可验证平坦 DAG 尝试自动布局。结构解析有缺口时保留源码，不悄悄丢字；未支持的样式显示诊断。
 - AppKit/SwiftUI、懒加载阅读栏、系统快捷键、搜索、目录、文件更新、固定图形、作者方向与原生 PDF。
-- CLI 为 Swift 原生渲染，交互终端可用系统 less；管道不主动发 ANSI。图形终端采用字符布局/语义说明加原文兜底。
+- CLI 为 Swift 原生渲染，交互终端可用系统 less；管道不主动发 ANSI。图形终端默认字符布局/语义说明加原文兜底；macOS 的 Kitty/Ghostty 可显式请求原生 PNG 内联图，非交互输出仍不写控制码。
 - 本地只读；关闭自动外网载入，图形采用有界内存/PDF 磁盘缓存（可能包含文档文字，设置可清理）。打开链接、文件由读者发起。
 
 ## 验收

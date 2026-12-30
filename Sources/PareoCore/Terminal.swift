@@ -8,6 +8,7 @@ public struct TerminalOptions: Sendable {
     public var printOnly = false
     public var noColor = false
     public var metrics = false
+    public var graphics = false
     public var app = false
     public var help = false
     public var version = false
@@ -16,6 +17,7 @@ public struct TerminalOptions: Sendable {
     public static let usage = """
     pareo [--print] [--width N] [--theme auto|light|dark] [--no-color] [--plain|--markdown] FILE
     pareo --app FILE
+    pareo --graphics FILE  (macOS, Kitty/Ghostty terminal)
     cat README.md | pareo -
     """
     public enum ArgumentError: Error, LocalizedError {
@@ -30,6 +32,7 @@ public struct TerminalOptions: Sendable {
                 switch arg {
                 case "--": literal = true; continue
                 case "--print", "-p": result.printOnly = true; continue
+                case "--graphics": result.graphics = true; continue
                 case "--metrics": result.metrics = true; continue
                 case "--no-color": result.noColor = true; continue
                 case "--app": result.app = true; continue
@@ -130,7 +133,7 @@ public enum TerminalRenderer {
         }
         return String(decoding:output,as:UTF8.self)
     }
-    public static func render(_ doc: ReadingDocument, width: Int, color: Bool = false, theme: TerminalOptions.Theme = .auto) -> String {
+    public static func render(_ doc: ReadingDocument, width: Int, color: Bool = false, theme: TerminalOptions.Theme = .auto, diagramRenderer: ((String) -> String?)? = nil) -> String {
         var output = ""
         for b in doc.blocks {
             if !output.isEmpty && !b.continuesPrevious { output += "\n\n" }
@@ -142,7 +145,7 @@ public enum TerminalRenderer {
             case .list: rendered = prefix + wrap(t, width: max(2,width-prefix.count))
             case .rule: rendered = String(repeating: "─", count: max(2,min(width,1000)))
             case .image: rendered = "[Image: \(t)] \(safe(b.info))"
-            case .diagram: rendered = safe(Diagrams.terminal(b.text))
+            case .diagram: rendered = diagramRenderer?(b.text) ?? safe(Diagrams.terminal(b.text))
             case .table: rendered = table(b.rows)
             case .code,.plain,.html: rendered = t
             case .prose: rendered = wrap(t, width: width)

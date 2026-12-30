@@ -2,6 +2,8 @@ import Foundation
 import PareoCore
 #if os(macOS)
 import Darwin
+import MermaidLayout
+import MermaidRender
 #else
 import Glibc
 #endif
@@ -40,7 +42,25 @@ func run() throws {
     } else { document = try Reader.read(URL(fileURLWithPath: input), force: options.force) }
     let parsed = ProcessInfo.processInfo.systemUptime
     let tty = isatty(STDOUT_FILENO) == 1
-    let output = TerminalRenderer.render(document, width: options.width ?? width(), color: tty && !options.noColor && ProcessInfo.processInfo.environment["NO_COLOR"] == nil, theme: options.theme)
+    let columns=options.width ?? width()
+    var nativeGraphics:((String)->String?)? = nil
+    #if os(macOS)
+    if options.graphics && tty && !options.noColor && ProcessInfo.processInfo.environment["NO_COLOR"] == nil &&
+       TerminalCapabilities.supportsKittyGraphics(.current()) {
+        nativeGraphics = { source in
+            let review=Diagrams.review(source)
+            guard !review.structuralLoss else{return nil}
+            let plan=Diagrams.layout(source,width:Double(columns*8),measure:MermaidRenderer.textMeasurer)
+            guard let png=MermaidRenderer.pngData(source:plan.source,theme:DiagramTheme(prefersDark:options.theme != .light)),
+                  png.count<=16*1024*1024 else{return nil}
+            return KittyGraphics.encode(pngData:png) + "\n" + TerminalRenderer.safe(review.messages.joined(separator:"\n"))
+        }
+    }
+    #endif
+    if options.graphics && nativeGraphics == nil {
+        FileHandle.standardError.write(Data("pareo: native graphics unavailable; using text/source.\n".utf8))
+    }
+    let output = TerminalRenderer.render(document, width: columns, color: tty && !options.noColor && ProcessInfo.processInfo.environment["NO_COLOR"] == nil, theme: options.theme, diagramRenderer:nativeGraphics)
     if options.metrics {
         let finished = ProcessInfo.processInfo.systemUptime
         let record: [String:Any] = ["bytes":document.byteCount,"blocks":document.blocks.count,
@@ -49,7 +69,7 @@ func run() throws {
             FileHandle.standardError.write(data + Data([10]))
         }
     }
-    if tty && !options.printOnly && FileManager.default.isExecutableFile(atPath: "/usr/bin/less") {
+    if tty && !options.printOnly && nativeGraphics == nil && FileManager.default.isExecutableFile(atPath: "/usr/bin/less") {
         let pipe = Pipe()
         let pager = Process()
         pager.executableURL = URL(fileURLWithPath: "/usr/bin/less")

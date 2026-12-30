@@ -13,11 +13,13 @@ let package = Package(
         .target(name: "PareoCore", dependencies: [
             .product(name: "Markdown", package: "swift-markdown"),
             .product(name: "MermaidLayout", package: "MermaidKit")]),
-        .executableTarget(name: "PareoCLI", dependencies: ["PareoCore"]),
+        .executableTarget(name: "PareoCLI", dependencies: ["PareoCore",
+            .product(name: "MermaidRender", package: "MermaidKit", condition: .when(platforms: [.macOS])),
+            .product(name: "MermaidLayout", package: "MermaidKit", condition: .when(platforms: [.macOS]))]),
         .executableTarget(name: "PareoApp", dependencies: ["PareoCore",
             .product(name: "MermaidRender", package: "MermaidKit", condition: .when(platforms: [.macOS])),
             .product(name: "MermaidLayout", package: "MermaidKit")]),
-        .testTarget(name: "PareoCoreTests", dependencies: ["PareoCore"]),
+        .testTarget(name: "PareoCoreTests", dependencies: ["PareoCore"], resources:[.copy("Fixtures")]),
         .testTarget(name: "PareoAppTests", dependencies: ["PareoApp", "PareoCore"])
     ]
 )

@@ -102,6 +102,20 @@ struct NativeTests {
         for _ in 0..<200 where model.busy { try await Task.sleep(for:.milliseconds(20)) }
         #expect(!model.busy)
     }
+    @Test(arguments:["architecture","block","c4","class","cynefin","er","eventmodeling","flowchart","gantt","gitgraph","ishikawa","journey","kanban","mindmap","packet","pie","quadrant","radar","requirement","sankey","sequence","state","swimlane","timeline","treemap","treeview","venn","wardley","xychart","zenuml"])
+    func corpusVector(name:String) async throws {
+        let root=URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let source=try String(contentsOf:root.appendingPathComponent("PareoCoreTests/Fixtures/"+name+".mmd"),encoding:.utf8)
+        let review=Diagrams.review(source)
+        let result=await DiagramCache().render(source,dark:false,automatic:false)
+        if review.structuralLoss {
+            #expect(result.data==nil && !result.diagnostics.isEmpty)
+        } else {
+            let data=try #require(result.data)
+            let pdf=try #require(PDFDocument(data:data))
+            #expect(pdf.pageCount==1)
+        }
+    }
     @Test(arguments: [false,true])
     func nativeVector(dark:Bool) async throws {
         let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

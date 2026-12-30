@@ -32,17 +32,24 @@ public enum Diagrams {
     }
 }
 
+public struct DiagramRect: Hashable, Codable, Sendable {
+    public let x:Double; public let y:Double; public let width:Double; public let height:Double
+    public init(x:Double,y:Double,width:Double,height:Double) {self.x=x;self.y=y;self.width=width;self.height=height}
+    public func contains(x:Double,y:Double)->Bool {x>=self.x && x<=self.x+width && y>=self.y && y<=self.y+height}
+}
 public struct FlowNode: Identifiable, Hashable, Sendable, Codable {
     public let id: String
     public let label: String
     public let incoming: [String]
     public let outgoing: [String]
+    public var frame: DiagramRect? = nil
 }
 public struct LayoutChoice: Sendable {
     public let source: String
     public let automatic: Bool
     public let rootSpread: Double?
     public let width: Double?
+    public var height: Double? = nil
     public let nodes: [FlowNode]
     public let diagnostics: [String]
 }
@@ -124,7 +131,7 @@ extension Diagrams {
                 }
             }
         }
-        struct Scored { let source:String; let spread:Double; let width:Double; let score:Double; let errors:Int }
+        struct Scored { let source:String; let spread:Double; let width:Double; let height:Double; let frames:[String:DiagramRect]; let score:Double; let errors:Int }
         var scores:[Scored] = []
         for value in candidates {
             guard case .flowchart(let model)? = MermaidParser.parse(value) else { continue }
@@ -136,12 +143,16 @@ extension Diagrams {
             let canvasWidth = Double(layout.size.width)
             let errors = DiagramLayoutLinter.lint(DiagramScene.lower(.flowchart(model),measure:measure)).filter{$0.severity == .error}.count
             let score = max(0,canvasWidth-max(width,1)/0.875)*2 + spread*8 + Double(layout.size.height)*0.08
-            scores.append(.init(source:value,spread:spread,width:canvasWidth,score:score,errors:errors))
+            let frames=Dictionary(uniqueKeysWithValues:layout.nodes.map { n in
+                (n.id, DiagramRect(x:Double(n.frame.minX),y:Double(n.frame.minY),width:Double(n.frame.width),height:Double(n.frame.height)))
+            })
+            scores.append(.init(source:value,spread:spread,width:canvasWidth,height:Double(layout.size.height),frames:frames,score:score,errors:errors))
         }
         guard let original = scores.first else { return fallback() }
         // A geometric error cannot be traded for a smaller diagram.
         let chosen = scores.filter{$0.errors <= original.errors}.min{$0.score < $1.score} ?? original
         let hints = chosen.spread > 2 && roots.count > 1 ? ["入口对齐未达 2 pt；保留最优可验证布局。"] : []
-        return .init(source:chosen.source,automatic:chosen.source != source,rootSpread:chosen.spread,width:chosen.width,nodes:nodes,diagnostics:hints)
+        let placed=nodes.map { n -> FlowNode in var copy=n;copy.frame=chosen.frames[n.id];return copy }
+        return .init(source:chosen.source,automatic:chosen.source != source,rootSpread:chosen.spread,width:chosen.width,height:chosen.height,nodes:placed,diagnostics:hints)
     }
 }

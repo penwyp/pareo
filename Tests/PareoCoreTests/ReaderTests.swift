@@ -142,8 +142,8 @@ struct ReaderTests {
         #expect(Reader.kind(for:nil) == .markdown)
     }
     @Test func options() throws {
-        let o = try TerminalOptions.parse(["--app","--print","--theme","dark","--no-color","--width","120","--plain","--","-file"])
-        #expect(o.app && o.printOnly && o.noColor && o.theme == .dark && o.width == 120 && o.path == "-file" && o.force == .plain)
+        let o = try TerminalOptions.parse(["--graphics","--app","--print","--theme","dark","--no-color","--width","120","--plain","--","-file"])
+        #expect(o.graphics && o.app && o.printOnly && o.noColor && o.theme == .dark && o.width == 120 && o.path == "-file" && o.force == .plain)
         #expect(try TerminalOptions.parse(["--markdown","-"]).force == .markdown)
         #expect(try TerminalOptions.parse(["--help","--version"]).help)
         for bad in [["--theme"],["--width","2"],["--bad"],["a","b"]] {
@@ -203,7 +203,11 @@ struct LayoutTests {
         #expect(choice.nodes.count == 4)
         #expect(choice.nodes.first{$0.id=="D"}?.incoming == ["B","C"])
         #expect(choice.source.contains("Source"))
-        #expect(choice.width != nil)
+        #expect(choice.width != nil && choice.height != nil)
+        let frame=choice.nodes.first{$0.id=="A"}?.frame
+        #expect(frame != nil)
+        #expect(frame?.contains(x:(frame?.x ?? 0)+1,y:(frame?.y ?? 0)+1)==true)
+        #expect(frame?.contains(x:-1,y:-1)==false)
         let original = Diagrams.layout(source,width:width,automatic:false)
         #expect(original.source == source)
         #expect(!original.automatic)
@@ -240,5 +244,26 @@ struct ExtremeTests {
         #expect(nested.headings.last?.text=="End")
         #expect(nested.diagramCount==1)
         #expect(TerminalRenderer.render(nested,width:80).contains("not a diagram"))
+    }
+}
+
+@Test func graphicOverrideOnlyForDiagrams() {
+    let doc=Reader.parse("flowchart TD\nA --> B",kind:.diagram)
+    #expect(TerminalRenderer.render(doc,width:80,diagramRenderer:{_ in "rendered"}) == "rendered")
+    #expect(TerminalRenderer.render(doc,width:80,diagramRenderer:{_ in nil}).contains("A"))
+}
+
+struct DiagramCorpusTests {
+    static let names = ["architecture","block","c4","class","cynefin","er","eventmodeling","flowchart","gantt","gitgraph","ishikawa","journey","kanban","mindmap","packet","pie","quadrant","radar","requirement","sankey","sequence","state","swimlane","timeline","treemap","treeview","venn","wardley","xychart","zenuml"]
+    @Test(arguments:names)
+    func referenceType(name:String) throws {
+        let url=try #require(Bundle.module.url(forResource:name,withExtension:"mmd",subdirectory:"Fixtures"))
+        let source=try String(contentsOf:url,encoding:.utf8)
+        let doc=Reader.parse(source,kind:.diagram)
+        let review=Diagrams.review(source)
+        #expect(review.description != nil)
+        if review.structuralLoss { #expect(!review.messages.isEmpty) }
+        #expect(doc.diagramCount == 1)
+        #expect(TerminalRenderer.render(doc,width:100).contains(TerminalRenderer.safe(source)))
     }
 }
