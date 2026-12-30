@@ -22,7 +22,8 @@ func run() throws {
         let url = URL(fileURLWithPath: input)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        process.arguments = ["-a", "Pareo", url.path]
+        let sibling = URL(fileURLWithPath:CommandLine.arguments[0]).standardizedFileURL.deletingLastPathComponent().appendingPathComponent("Pareo.app")
+        process.arguments = ["-a", FileManager.default.fileExists(atPath:sibling.path) ? sibling.path : "Pareo", url.path]
         try process.run(); process.waitUntilExit()
         if process.terminationStatus != 0 { exit(process.terminationStatus) }
         return
@@ -39,7 +40,7 @@ func run() throws {
     } else { document = try Reader.read(URL(fileURLWithPath: input), force: options.force) }
     let parsed = ProcessInfo.processInfo.systemUptime
     let tty = isatty(STDOUT_FILENO) == 1
-    let output = TerminalRenderer.render(document, width: options.width ?? width(), color: tty && !options.noColor && ProcessInfo.processInfo.environment["NO_COLOR"] == nil)
+    let output = TerminalRenderer.render(document, width: options.width ?? width(), color: tty && !options.noColor && ProcessInfo.processInfo.environment["NO_COLOR"] == nil, theme: options.theme)
     if options.metrics {
         let finished = ProcessInfo.processInfo.systemUptime
         let record: [String:Any] = ["bytes":document.byteCount,"blocks":document.blocks.count,

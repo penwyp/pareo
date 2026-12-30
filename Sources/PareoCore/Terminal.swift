@@ -86,14 +86,14 @@ public enum TerminalRenderer {
         }
         return result
     }
-    public static func render(_ doc: ReadingDocument, width: Int, color: Bool = false) -> String {
+    public static func render(_ doc: ReadingDocument, width: Int, color: Bool = false, theme: TerminalOptions.Theme = .auto) -> String {
         var output = ""
         for b in doc.blocks {
             if !output.isEmpty && !b.continuesPrevious { output += "\n\n" }
             let t = safe(b.text); let prefix = String(repeating: " ", count: min(b.level * 2, 24))
             let rendered: String
             switch b.kind {
-            case .heading: rendered = decorate(wrap(t, width: width), code: "1;36", color: color)
+            case .heading: rendered = decorate(wrap(t, width: width), code: theme == .light ? "1;34" : "1;36", color: color)
             case .quote: rendered = wrap(t, width: max(width - 2, 2)).split(separator: "\n", omittingEmptySubsequences: false).map { "│ " + $0 }.joined(separator: "\n")
             case .list: rendered = prefix + wrap(t, width: max(2,width-prefix.count))
             case .rule: rendered = String(repeating: "─", count: max(2,min(width,1000)))

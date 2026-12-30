@@ -25,7 +25,7 @@ import MermaidRender
 }
 extension Notification.Name { static let pareoOpen = Notification.Name("Pareo.Open") }
 
-enum Paper: String, CaseIterable {
+enum Paper: String, CaseIterable, Sendable {
     case system = "跟随系统", white = "素白", warm = "暖纸", night = "夜读"
     var background: Color {
         switch self {
@@ -223,6 +223,7 @@ struct ReaderWindow: View {
             guard !Task.isCancelled else { return }
             matches = found; matchIndex = -1; next(1)
         }
+        .onChange(of:model.openURL) { _,_ in pinned=nil }
         .task(id: model.openURL) { if let url = model.openURL { await model.watch(url) } }
     }
     private func slug(_ heading:String) -> String {
@@ -340,13 +341,20 @@ private struct LocalImage: View {
             if let image { Image(nsImage:image).resizable().scaledToFit().frame(maxHeight:800).accessibilityLabel(alt) }
             else { Label(alt+" · 图像不可用",systemImage:"photo").foregroundStyle(.secondary) }
         }.task(id:url) {
-            guard let url, let n=try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize, n <= 32*1024*1024,
-                  let source=CGImageSourceCreateWithURL(url as CFURL,nil),
-                  let thumb=CGImageSourceCreateThumbnailAtIndex(source,0,[
-                    kCGImageSourceCreateThumbnailFromImageAlways:true,
-                    kCGImageSourceThumbnailMaxPixelSize:2048,
-                    kCGImageSourceCreateThumbnailWithTransform:true] as CFDictionary) else { return }
-            image = NSImage(cgImage:thumb,size:.zero)
+            guard let url else { return }
+            let data = await Task.detached(priority:.utility) { () -> Data? in
+                guard let n=try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize, n <= 32*1024*1024,
+                      let source=CGImageSourceCreateWithURL(url as CFURL,nil),
+                      let thumb=CGImageSourceCreateThumbnailAtIndex(source,0,[
+                        kCGImageSourceCreateThumbnailFromImageAlways:true,
+                        kCGImageSourceThumbnailMaxPixelSize:2048,
+                        kCGImageSourceCreateThumbnailWithTransform:true] as CFDictionary) else { return nil }
+                let output=NSMutableData()
+                guard let writer=CGImageDestinationCreateWithData(output,UTType.png.identifier as CFString,1,nil) else{return nil}
+                CGImageDestinationAddImage(writer,thumb,nil)
+                return CGImageDestinationFinalize(writer) ? output as Data : nil
+            }.value
+            if !Task.isCancelled { image=data.flatMap{NSImage(data:$0)} }
         }
     }
 }
