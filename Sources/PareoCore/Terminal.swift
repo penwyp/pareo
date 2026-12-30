@@ -368,11 +368,22 @@ public enum TerminalRenderer {
                     display + String(repeating: " ", count: max(0, widths[i] + 1 - columns(raw)))
                 }
             }
-            return (0..<(lines.map(\.count).max() ?? 0)).map { n in
-                separator + lines.enumerated().map { i, c in
-                    n < c.count ? c[n] : String(repeating: " ", count: widths[i] + 1)
-                }.joined(separator: separator) + "│"
+            let height = lines.map(\.count).max() ?? 0
+            var rendered: [String] = []
+            rendered.reserveCapacity(height)
+            for n in 0..<height {
+                var cells: [String] = []
+                cells.reserveCapacity(count)
+                for (i, cell) in lines.enumerated() {
+                    let content = n < cell.count
+                        ? cell[n]
+                        : String(repeating: " ", count: widths[i] + 1)
+                    cells.append(content)
+                }
+                let body = cells.joined(separator: separator)
+                rendered.append(separator + body + "│")
             }
+            return rendered
         }
         let rules = widths.map { String(repeating: "─", count: $0 + separatorWidth) }
         var output = ["┌" + rules.joined(separator: "┬") + "┐"]
