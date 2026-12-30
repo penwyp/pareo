@@ -23,3 +23,10 @@
 - [TextKit](https://developer.apple.com/documentation/uikit/textkit)、[NSTextView](https://developer.apple.com/documentation/appkit/nstextview)、[PDFKit](https://developer.apple.com/documentation/pdfkit)：编辑、排版与原生绘制候选；不使用 UIKit 实现 Mac 窗口。
 
 判断方法：每个借鉴点对应本规范场景和验收项。参考素材只能作为有来源的设计行为，**不引用竞品的品牌图标、截图素材或 CSS/源码来拼 UI**。选型不等于当前运行版本有该能力。
+
+## v1.1 新增系统应用参照（2026-12-30）
+
+- [Apple Books：调整图书外观](https://support.apple.com/en-ca/guide/books/ibks8923126d/mac) 支持页面主题、字体大小与全屏，借鉴独立的阅读外观，不让文档主题改全窗状态。
+- [Apple Preview 入门](https://support.apple.com/guide/preview/get-started-prvw846b61d3/mac) 与 [PDF/图像阅读](https://support.apple.com/en-mide/guide/preview/prvw11470/mac) 的系统打开、侧栏和选区放大，启发文档默认单画布与独立图形查看。
+- [Spotlight](https://support.apple.com/en-gb/guide/mac-help/mchlp1008/mac) 和 [键盘操作](https://support.apple.com/en-euro/guide/mac-help/mh26783/mac) 启发快速选择；Pareo 的 Quick Open 是本 App scope 的本地文件名匹配，而不是全盘索引、全局快捷键或 Spotlight 替代品。
+- [Apple Popovers](https://developer.apple.com/design/human-interface-guidelines/popovers) 与 [Panels](https://developer.apple.com/design/human-interface-guidelines/panels) 用于短时集合与长时补充窗口。Aa 临时关闭，固定图形明确建立；通常不开重叠 modal，窗口由系统管理。

@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="840" viewBox="0 0 1280 840" role="img">
+<title>独立矢量查看窗口与节点关系</title>
+<defs><filter id="shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="6" stdDeviation="11" flood-opacity=".15"/></filter></defs>
+<rect x="0" y="0" width="1280" height="840" rx="0" fill="#FCFCFD"/>
+<rect x="0" y="0" width="1280" height="53" rx="0" fill="#F6F6F7"/>
+<line x1="0" y1="53" x2="1280" y2="53" stroke="#DADCE1" stroke-width="1" stroke-linecap="round"/>
+<circle cx="20" cy="26" r="6" fill="#FF6059"/>
+<circle cx="40" cy="26" r="6" fill="#FFBD2E"/>
+<circle cx="60" cy="26" r="6" fill="#28C840"/>
+<path d="M2 4h18v16H2z M8 4v16" transform="translate(91 18) scale(.78)" stroke="#62666D" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M13 5l-7 7 7 7" transform="translate(125 18) scale(.78)" stroke="#62666D" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M7 5l7 7-7 7" transform="translate(154 18) scale(.78)" stroke="#A0A3A9" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="640.0" y="22" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="600" fill="#202124" text-anchor="middle">resource-metadata.md</text>
+<text x="640.0" y="39" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#62666D" text-anchor="middle">docs / design</text>
+<path d="M9 16a6 6 0 1 1 0-12 6 6 0 0 1 0 12 M14 15l6 6" transform="translate(1185 18) scale(.78)" stroke="#62666D" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1242" y="32" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="15" font-weight="600" fill="#202124" text-anchor="middle">Aa</text>
+<text x="230.0" y="102" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="30" font-weight="650" fill="#202124" text-anchor="start">资源元数据</text>
+<text x="230.0" y="132" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="11" font-weight="500" fill="#62666D" text-anchor="start">设计文档  /  资源管理</text>
+<text x="230.0" y="177" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="16" font-weight="400" fill="#202124" text-anchor="start">统一记录逻辑资源、物理承载与引用关系。元数据并非为了生成更多列表，</text>
+<text x="230.0" y="203" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="16" font-weight="400" fill="#202124" text-anchor="start">而是让每一次查询、排障和变更都能指向可信的对象。</text>
+<text x="230.0" y="257" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="23" font-weight="650" fill="#202124" text-anchor="start">2  资源关系</text>
+<text x="230.0" y="295" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="16" font-weight="400" fill="#202124" text-anchor="start">关系必须带稳定身份与时间范围。以下示例将三个独立来源归并到同一个 Pod UID，</text>
+<text x="230.0" y="321" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="16" font-weight="400" fill="#202124" text-anchor="start">再核对它实际运行的物理节点。</text>
+<rect x="230.0" y="337" width="820" height="198" rx="0" fill="#FCFCFD"/>
+<rect x="311.8" y="368.5" width="148" height="36" rx="6" fill="#F1F3F5" stroke="#DADCE1" stroke-width="1"/>
+<text x="385.8" y="391.5" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="14" font-weight="400" fill="#202124" text-anchor="middle">控制面</text>
+<line x1="459.8" y1="386.5" x2="587.6" y2="436.0" stroke="#62666D" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="587.6" y1="436.0" x2="582.5617900609495" y2="429.7857872091429" stroke="#62666D" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="587.6" y1="436.0" x2="579.6903926888363" y2="437.19921315168966" stroke="#62666D" stroke-width="1.5" stroke-linecap="round"/>
+<rect x="311.8" y="418.0" width="148" height="36" rx="6" fill="#F1F3F5" stroke="#DADCE1" stroke-width="1"/>
+<text x="385.8" y="441.0" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="14" font-weight="400" fill="#202124" text-anchor="middle">集群树</text>
+<line x1="459.8" y1="436.0" x2="587.6" y2="436.0" stroke="#62666D" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="587.6" y1="436.0" x2="580.6574465625788" y2="432.0249588972501" stroke="#62666D" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="587.6" y1="436.0" x2="580.6574465625788" y2="439.9750411027499" stroke="#62666D" stroke-width="1.5" stroke-linecap="round"/>
+<rect x="311.8" y="467.5" width="148" height="36" rx="6" fill="#F1F3F5" stroke="#DADCE1" stroke-width="1"/>
+<text x="385.8" y="490.5" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="14" font-weight="400" fill="#202124" text-anchor="middle">Kubernetes</text>
+<line x1="459.8" y1="485.5" x2="587.6" y2="436.0" stroke="#62666D" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="587.6" y1="436.0" x2="579.6903926888363" y2="434.80078684831034" stroke="#62666D" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="587.6" y1="436.0" x2="582.5617900609495" y2="442.2142127908571" stroke="#62666D" stroke-width="1.5" stroke-linecap="round"/>
+<rect x="590.6" y="418.0" width="148" height="36" rx="6" fill="#DDEAFE" stroke="#DADCE1" stroke-width="1"/>
+<text x="664.6" y="441.0" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="14" font-weight="600" fill="#202124" text-anchor="middle">Pod UID</text>
+<line x1="738.6" y1="436.0" x2="841.8" y2="436.0" stroke="#62666D" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="841.8" y1="436.0" x2="834.8574465625787" y2="432.0249588972501" stroke="#62666D" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="841.8" y1="436.0" x2="834.8574465625787" y2="439.9750411027499" stroke="#62666D" stroke-width="1.5" stroke-linecap="round"/>
+<rect x="844.8" y="418.0" width="148" height="36" rx="6" fill="#F1F3F5" stroke="#DADCE1" stroke-width="1"/>
+<text x="918.8" y="441.0" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="14" font-weight="400" fill="#202124" text-anchor="middle">物理节点</text>
+<text x="230.0" y="556" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="11" font-weight="500" fill="#62666D" text-anchor="start">图 1  ·  三路来源的身份核验</text>
+<text x="230.0" y="598" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="19" font-weight="650" fill="#202124" text-anchor="start">2.1  识别与映射</text>
+<text x="230.0" y="629" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="16" font-weight="400" fill="#202124" text-anchor="start">引用保留实际命名空间、资源标识与代次；名称相同不等于同一个对象。</text>
+<rect x="230.0" y="652" width="820" height="99" rx="6" fill="#F1F3F5"/>
+<text x="244.0" y="671" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="600" fill="#62666D" text-anchor="start">YAML</text>
+<text x="244.0" y="695" font-family="SFMono-Regular, Menlo, Noto Sans Mono CJK SC, monospace" font-size="14" font-weight="400" fill="#145BBB" text-anchor="start">kind: ResourceRef</text>
+<text x="244.0" y="717" font-family="SFMono-Regular, Menlo, Noto Sans Mono CJK SC, monospace" font-size="14" font-weight="400" fill="#145BBB" text-anchor="start">namespace: storage</text>
+<text x="244.0" y="739" font-family="SFMono-Regular, Menlo, Noto Sans Mono CJK SC, monospace" font-size="14" font-weight="400" fill="#145BBB" text-anchor="start">identity: pod-uid</text>
+<rect x="106" y="90.5" width="1068" height="675" rx="14.5" fill="#000000" fill-opacity="0.021"/>
+<rect x="107" y="90.0" width="1066" height="674" rx="14.0" fill="#000000" fill-opacity="0.02"/>
+<rect x="108" y="89.5" width="1064" height="673" rx="13.5" fill="#000000" fill-opacity="0.019"/>
+<rect x="109" y="89.0" width="1062" height="672" rx="13.0" fill="#000000" fill-opacity="0.018000000000000002"/>
+<rect x="110" y="88.5" width="1060" height="671" rx="12.5" fill="#000000" fill-opacity="0.017"/>
+<rect x="111" y="88.0" width="1058" height="670" rx="12.0" fill="#000000" fill-opacity="0.016"/>
+<rect x="112" y="87.5" width="1056" height="669" rx="11.5" fill="#000000" fill-opacity="0.015"/>
+<rect x="113" y="87.0" width="1054" height="668" rx="11.0" fill="#000000" fill-opacity="0.014"/>
+<rect x="114" y="86.5" width="1052" height="667" rx="10.5" fill="#000000" fill-opacity="0.013000000000000001"/>
+<rect x="115" y="86" width="1050" height="666" rx="10" fill="#FCFCFD" stroke="#DADCE1" stroke-width="1"/>
+<rect x="116" y="87" width="1048" height="51" rx="9" fill="#F6F6F7"/>
+<circle cx="136" cy="112" r="6" fill="#FF6059"/>
+<circle cx="156" cy="112" r="6" fill="#FFBD2E"/>
+<circle cx="176" cy="112" r="6" fill="#28C840"/>
+<text x="640" y="116" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="14" font-weight="650" fill="#202124" text-anchor="middle">图 1  ·  资源的身份核验</text>
+<path d="M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6" transform="translate(1127 103) scale(.78)" stroke="#62666D" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="116" y="138" width="1048" height="41" rx="0" fill="#F6F6F7"/>
+<line x1="116" y1="179" x2="1164" y2="179" stroke="#DADCE1" stroke-width="1" stroke-linecap="round"/>
+<rect x="143" y="143" width="38" height="30" rx="6" fill="#F1F3F5"/>
+<text x="162.0" y="163" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="500" fill="#202124" text-anchor="middle">−</text>
+<text x="208" y="163" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="400" fill="#202124" text-anchor="middle">100%</text>
+<rect x="238" y="143" width="38" height="30" rx="6" fill="#F1F3F5"/>
+<text x="257.0" y="163" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="500" fill="#202124" text-anchor="middle">+</text>
+<rect x="288" y="143" width="75" height="30" rx="6" fill="#F1F3F5"/>
+<text x="325.5" y="163" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="500" fill="#202124" text-anchor="middle">适宽</text>
+<text x="384" y="163" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="12" font-weight="400" fill="#62666D" text-anchor="start">作者方向 ▾</text>
+<path d="M8 3h8l-1 5 3 4v2H6v-2l3-4z M12 14v8" transform="translate(1011 148) scale(.78)" stroke="#62666D" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="1041" y="143" width="102" height="30" rx="6" fill="#F1F3F5"/>
+<text x="1092.0" y="163" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="500" fill="#202124" text-anchor="middle">查看源码</text>
+<rect x="154" y="195" width="970" height="466" rx="6" fill="#FCFCFD" stroke="#DADCE1" stroke-width="1"/>
+<rect x="216" y="285" width="205" height="60" rx="7" fill="#F1F3F5" stroke="#DADCE1" stroke-width="1"/>
+<text x="318" y="322" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="18" font-weight="500" fill="#202124" text-anchor="middle">控制面</text>
+<line x1="421" y1="315" x2="537" y2="415" stroke="#1769D3" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="537" y1="415" x2="534.3371027028929" y2="407.4561960533786" stroke="#1769D3" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="537" y1="415" x2="529.1461790322128" y2="413.47766751136766" stroke="#1769D3" stroke-width="1.5" stroke-linecap="round"/>
+<rect x="216" y="385" width="205" height="60" rx="7" fill="#F1F3F5" stroke="#DADCE1" stroke-width="1"/>
+<text x="318" y="422" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="18" font-weight="500" fill="#202124" text-anchor="middle">集群树</text>
+<line x1="421" y1="415" x2="537" y2="415" stroke="#1769D3" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="537" y1="415" x2="530.0574465625788" y2="411.0249588972501" stroke="#1769D3" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="537" y1="415" x2="530.0574465625788" y2="418.9750411027499" stroke="#1769D3" stroke-width="1.5" stroke-linecap="round"/>
+<rect x="216" y="485" width="205" height="60" rx="7" fill="#F1F3F5" stroke="#DADCE1" stroke-width="1"/>
+<text x="318" y="522" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="18" font-weight="500" fill="#202124" text-anchor="middle">Kubernetes</text>
+<line x1="421" y1="515" x2="537" y2="415" stroke="#1769D3" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="537" y1="415" x2="529.1461790322128" y2="416.52233248863234" stroke="#1769D3" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="537" y1="415" x2="534.3371027028929" y2="422.5438039466214" stroke="#1769D3" stroke-width="1.5" stroke-linecap="round"/>
+<rect x="540" y="385" width="205" height="60" rx="7" fill="#DDEAFE" stroke="#1769D3" stroke-width="1"/>
+<text x="642" y="422" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="18" font-weight="650" fill="#202124" text-anchor="middle">Pod UID</text>
+<line x1="745" y1="415" x2="845" y2="415" stroke="#1769D3" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="845" y1="415" x2="838.0574465625788" y2="411.0249588972501" stroke="#1769D3" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="845" y1="415" x2="838.0574465625788" y2="418.9750411027499" stroke="#1769D3" stroke-width="1.5" stroke-linecap="round"/>
+<rect x="848" y="385" width="205" height="60" rx="7" fill="#F1F3F5" stroke="#DADCE1" stroke-width="1"/>
+<text x="950" y="422" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="18" font-weight="500" fill="#202124" text-anchor="middle">物理节点</text>
+<text x="154" y="696" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="400" fill="#62666D" text-anchor="start">已选 Pod UID  ·  3 个上游 / 1 个下游</text>
+<text x="1122" y="696" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="12" font-weight="400" fill="#62666D" text-anchor="end">滚动平移 · 双指缩放</text>
+</svg>
