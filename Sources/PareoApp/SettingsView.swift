@@ -195,8 +195,8 @@ struct ReaderSettings: View {
                 choice("默认布局", $preferences.diagramLayout, [(.auto, "自动阅读"), (.author, "作者方向")])
             }
             Divider()
-            settingsRow("自动适宽", "保护标签时，优先允许平移以保持文字可读") {
-                choice("自动适宽", $preferences.diagramFit, [(.protectLabels, "保护标签"), (.fitContainer, "适应容器")])
+            settingsRow("自动适宽", "默认显示完整图宽。保护标签时可横向平移") {
+                choice("自动适宽", $preferences.diagramFit, [(.fitContainer, "适应容器"), (.protectLabels, "保护标签")])
             }
             Divider()
             settingsRow("独立窗口", "打开图形时的窗口位置") {

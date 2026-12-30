@@ -27,6 +27,7 @@ import SwiftUI
 
     private var initialURL: URL?
     private var didLaunch = false
+    var waitingForLaunchFiles = false
     private let sessions = NSHashTable<ReaderModel>.weakObjects()
     private let documents = NSMapTable<NSURL, CanonicalDocument>.strongToWeakObjects()
     private var subscriptions = Set<AnyCancellable>()

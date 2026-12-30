@@ -148,7 +148,9 @@ struct WaveCBoundaryTests {
         window.contentView?.layoutSubtreeIfNeeded()
         let diagnostic = try #require(ReaderAccessibility.element("diagram.diagnostic", in: window)?.accessibilityFrame?())
         let card = try #require(ReaderAccessibility.element("diagram.inline", in: window)?.accessibilityFrame?())
-        #expect(diagnostic.height >= 237 && card.height >= diagnostic.height)
+        let retry = try #require(ReaderAccessibility.element("diagram.retry", in: window)?.accessibilityFrame?())
+        #expect(card.height >= 237 && diagnostic.height > 0 && retry.height > 0)
+        #expect(card.contains(diagnostic) && card.contains(retry) && !diagnostic.intersects(retry))
     }
 
     @Test func stackedSourceHasVisibleReturnToGraph() async throws {

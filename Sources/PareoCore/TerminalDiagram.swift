@@ -19,7 +19,8 @@ struct TerminalDiagram: Sendable {
 
     private func draw(_ source: String) -> String {
         func fallback(_ messages: [String]) -> String {
-            source + "\n" + TerminalRenderer.wrap(messages.joined(separator: "\n"), width: available)
+            TerminalRenderer.wrap(source, width: available + 2) + "\n"
+                + TerminalRenderer.wrap(messages.joined(separator: "\n"), width: available)
         }
         guard source.utf8.count <= Diagrams.byteLimit else { return fallback(Diagrams.review(source).messages) }
 
@@ -767,7 +768,7 @@ extension TerminalDiagram {
             let widths = layer.map { i in (i, lines(flow.nodes[i].label).map(cols).max() ?? 0) }
             for (n, pair) in widths.sorted(by: { $0.1 < $1.1 }).enumerated() {
                 let (i, width) = pair
-                let budget = max(12, room / (layer.count - n))
+                let budget = max(4, room / (layer.count - n))
                 if width > budget {
                     result.nodes[i].label = wrapped(flow.nodes[i].label, to: budget).joined(separator: "\n")
                 }
@@ -782,34 +783,36 @@ extension TerminalDiagram {
         guard flow.nodes.count <= 80, flow.edges.count <= 100 else { return adjacency(flow) }
         for i in flow.subgraphs.indices { flow.subgraphs[i].label = flat(flow.subgraphs[i].label) }
         let horizontal = flow.direction == .leftRight || flow.direction == .rightLeft
-        func plan(_ chart: Flowchart) -> FlowPlan {
-            let layout = DiagramLayoutEngine.layout(chart, measure: measure)
-            return FlowPlan(chart: chart, layout: layout)
+        func render(_ chart: Flowchart, spacing: DiagramSpacing = .regular) -> String? {
+            let layout = DiagramLayoutEngine.layout(chart, measure: measure, spacing: spacing)
+            let plan = FlowPlan(chart: chart, layout: layout)
+            // Routing can reserve blank columns. Check what the raster actually
+            // prints before replacing a diagram that already fits the terminal.
+            guard plan.width <= min(available, 1200) * 2, let result = drawFlow(plan, bars: bars) else { return nil }
+            if plan.width > available, result.art.split(separator: "\n").contains(where: {
+                cols(String($0)) > available + 2
+            }) { return nil }
+            if result.missing.isEmpty { return result.art }
+            let note = ["以下文字可能显示不全，可用 pareo --app 查看原图"] + result.missing.map { "• " + $0 }
+            return result.art + "\n\n" + indented(note.flatMap { wrapped($0, to: available) })
         }
-        let original = plan(horizontal ? flow : verticalLabels(flow))
-        var best = original
-        if horizontal && original.width > max(20, available) {
-            var alt = flow
-            alt.direction = .topDown
-            for i in alt.subgraphs.indices {
-                if alt.subgraphs[i].direction == .leftRight || alt.subgraphs[i].direction == .rightLeft {
-                    alt.subgraphs[i].direction = .topDown
-                }
-            }
-            let vertical = plan(verticalLabels(alt))
-            if vertical.width < original.width { best = vertical }
+        // Wide fan-outs need the opposite adjustment from long chains.
+        if let art = render(flow) { return art }
+        // Three cells are enough for a short horizontal arrow. Try that
+        // before turning a near-fitting chain into a tall stack.
+        if horizontal, let art = render(flow, spacing: .init(layerGap: 4 * Self.cw)) { return art }
+        var alt = flow
+        alt.direction = horizontal ? .topDown : .leftRight
+        for i in alt.subgraphs.indices where alt.subgraphs[i].direction == flow.direction {
+            alt.subgraphs[i].direction = alt.direction
         }
-        guard var result = drawFlow(best, bars: bars) else { return adjacency(flow) }
-        if !result.missing.isEmpty, best.width < original.width,
-           let other = drawFlow(original, bars: bars), other.missing.count < result.missing.count { result = other }
-        if result.missing.isEmpty { return result.art }
-        let note = ["以下文字可能显示不全，可用 pareo --app 查看原图"] + result.missing.map { "• " + $0 }
-        return result.art + "\n\n" + indented(note.flatMap { wrapped($0, to: available) })
+        if let art = render(alt) { return art }
+        let vertical = verticalLabels(horizontal ? alt : flow)
+        return render(vertical, spacing: .compact) ?? adjacency(flow)
     }
 
     private func adjacency(_ flow: Flowchart) -> String {
-        let header = "按起点分组 · \(flow.nodes.count) 个节点 · \(flow.edges.count) 条边 · pareo --app 可查看整图"
-        var rows = wrapped(header, to: available)
+        var rows: [String] = []
         let ids = flow.subgraphs.map(\.id) + flow.nodes.map(\.id)
         var names: [String: String] = [:]
         for group in flow.subgraphs { names[group.id] = flat(group.label) }
@@ -947,8 +950,7 @@ extension TerminalDiagram {
     }
 
     private func drawFlow(_ plan: FlowPlan, bars: Set<String>) -> (art: String, missing: [String])? {
-        guard plan.width <= max(min(available, 1200) * 4, 480),
-              var canvas = TerminalCanvas(cols: plan.width, rows: plan.height) else { return nil }
+        guard var canvas = TerminalCanvas(cols: plan.width, rows: plan.height) else { return nil }
         let layout = plan.layout
         var reserved: [Bounds] = []
         func bounds(_ frame: CGRect) -> Bounds {
@@ -1085,16 +1087,6 @@ extension TerminalDiagram {
         }
 
         let art = canvas.render()
-        // A fan-out can leave its root outside the viewport even with zero
-        // common margin. Keep the graph readable without panning in less -S.
-        if plan.width > available {
-            let rows = art.split(separator: "\n")
-            let offscreen = String(repeating: " ", count: min(100, available))
-            if rows.first?.hasPrefix(String(repeating: " ", count: min(60, available))) == true ||
-                rows.contains(where: { $0.hasPrefix(offscreen) }) {
-                return nil
-            }
-        }
         func normalized(_ text: String) -> String {
             String(String.UnicodeScalarView(text.unicodeScalars.filter {
                 !(0x2500...0x257F).contains($0.value) && !$0.properties.isWhitespace

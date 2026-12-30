@@ -46,15 +46,16 @@ struct WaveBDiagramTests {
         return window.contentView.flatMap(find)
     }
 
-    @Test func inlineLoadingAndToolsDoNotMoveCanvas() async throws {
+    @Test func inlineDiagramUsesFullHeightAndToolsDoNotMoveCanvas() async throws {
         let gate = RenderGate()
         defer { Task { await gate.release() } }
         let cache = DiagramCache(beforeRender: { await gate.wait() })
         let state = DiagramPresentation(cache: cache, zoomPolicy: .reader)
-        let window = mount(VStack {
-            DiagramCard(source: source, onPin: {}, state: state, paper: .white)
+        let tall = "flowchart TD\nA --> B --> C --> D --> E --> F --> G"
+        let window = mount(ScrollView {
+            DiagramCard(source: tall, onPin: {}, state: state, paper: .white)
             Text("正文继续").accessibilityIdentifier("following")
-        })
+        }, size: CGSize(width: 820, height: 800))
         defer { window.close() }
         func element(_ id: String) -> AnyObject? { ReaderAccessibility.element(id, in: window) }
         try await wait("异步占位") { element("diagram.loading") != nil }
@@ -62,14 +63,18 @@ struct WaveBDiagramTests {
             guard let frame = element("following")?.accessibilityFrame?() else { return false }
             return window.contentView?.bounds.width == 820 && abs(frame.midX - window.frame.midX) <= 1
         }
-        let paragraph = try #require(element("following")?.accessibilityFrame?())
         await gate.release()
         try await wait("矢量图") { canvas(window)?.geometry != nil }
         let resting = element("diagram.controls") == nil
         #expect(resting)
         let graph = try #require(canvas(window))
+        let scroll = try #require(graph.enclosingScrollView)
+        try await wait("完整图高") {
+            graph.pageSize.height > 280 && abs(scroll.contentSize.height - graph.pageSize.height) < 1
+        }
+        #expect(element("diagram.title") == nil)
         let frame = graph.convert(graph.visibleRect, to: nil)
-        #expect(element("following")?.accessibilityFrame?() == paragraph)
+        let paragraph = try #require(element("following")?.accessibilityFrame?())
         state.requestFocus()
         try await wait("聚焦显示局部工具") { element("diagram.expand") != nil }
         for id in ["diagram.pin", "diagram.more", "copy.diagram"] { #expect(element(id) != nil, "\(id)") }
@@ -213,10 +218,14 @@ struct WaveBDiagramTests {
         state.resize(90)
         await state.load(request(.warm))
         let chart = try #require(state.result)
-        state.fit()
+        let width = try #require(chart.pageWidth)
+        #expect(state.scale * width <= 90)
+        state.resize(32)
+        #expect(state.scale * width <= 32 && state.scale < 0.25)
+        state.fitPolicy = .protectLabels
         #expect(state.scale * 12 >= 14)
-        state.fitPolicy = .fitContainer
-        #expect(state.scale < 0.875 && state.scale >= 0.25)
+        state.fit()
+        #expect(state.scale * width <= 32)
         let view = DiagramCanvasView()
         view.configure(chart, scale: 1, canvas: .white, selected: nil, query: "start",
                        searchOptions: .init(caseSensitive: true))

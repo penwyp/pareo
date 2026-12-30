@@ -18,6 +18,7 @@ import AppKit
                          beforeRender: { await E2ERunner.renderGate.wait() })
         } ?? .shared
         coordinator = SessionCoordinator(defaults: defaults, cache: cache, initialURL: initialURL)
+        coordinator.waitingForLaunchFiles = true
         delegate.coordinator = coordinator
         if environment["PAREO_E2E_SCENARIO"] != nil {
             E2ERunner.start(coordinator: coordinator)
@@ -43,8 +44,10 @@ import AppKit
         WindowGroup(id: "reader", for: UUID.self) { $id in
             ReaderScene(coordinator: coordinator, id: id)
                 .frame(minWidth: 560, minHeight: 420)
-                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         }
+        // ReaderWindowDelegate replaces SwiftUI's window delegate. Route Finder
+        // events through the app delegate without spawning empty reader scenes.
+        .handlesExternalEvents(matching: [])
         .defaultSize(width: 1280, height: 840)
         .windowToolbarStyle(.unified)
         .commands { ReaderCommands(coordinator: coordinator) }

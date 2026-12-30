@@ -87,8 +87,6 @@ struct DiagramInspector: View {
                                 embeddedInPin: true, onFocus: focus, onExpand: expand) { EmptyView() }
                     .diagramContext(model: model, block: block)
                     .frame(height: stacked ? nil : max(110, geometry.size.height * 0.514))
-                    .background(paper.background, in: RoundedRectangle(cornerRadius: 6))
-                    .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(paper.rule).allowsHitTesting(false) }
                     .contextMenu {
                         Button("独立窗口查看", action: expand)
                         Button(state.automatic ? "作者方向" : "自动布局", action: state.toggleAutomatic)

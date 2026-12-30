@@ -275,13 +275,16 @@ func defaultReadingScale(availableWidth: Double, pageWidth: Double) -> Double {
     @Published private var zoomMode = Zoom.reading
     private var availableWidth = 1000.0
     private var availableHeight = Double.infinity
-    var fitPolicy = DiagramFit.protectLabels { didSet { if oldValue != fitPolicy { adjustScale() } } }
+    var fitPolicy: DiagramFit {
+        didSet { if oldValue != fitPolicy { resize(Int(availableWidth), height: availableHeight) } }
+    }
     private let cache: DiagramCache
     private(set) var requested: DiagramRequest?
 
     init(cache: DiagramCache = .shared, automatic: Bool = true, shared: DiagramSharedState? = nil,
          zoomPolicy: ZoomPolicy = .standalone) {
         self.zoomPolicy = zoomPolicy
+        self.fitPolicy = zoomPolicy == .standalone ? .protectLabels : .fitContainer
         self.cache = cache
         self.defaultAutomatic = automatic
         self.shared = shared ?? DiagramSharedState()
@@ -312,9 +315,10 @@ func defaultReadingScale(availableWidth: Double, pageWidth: Double) -> Double {
         if zoomPolicy == .detail, zoomMode == .reading, let height = result?.pageHeight, height > 0 {
             maximum = min(maximum, availableHeight / height)
         }
-        let fit = max(zoomPolicy.minimum, min(maximum, availableWidth / width))
+        // Manual zoom limits must not crop an exceptionally wide page in fit mode.
+        let fit = min(maximum, availableWidth / width)
         let target: Double
-        if fitPolicy == .protectLabels && zoomPolicy != .standalone {
+        if fitPolicy == .protectLabels && zoomPolicy != .standalone && zoomMode == .reading {
             // MermaidKit caps the longer PDF side at 4000pt. Include that
             // transform and the measured node font when protecting 14pt labels.
             let factor = max(0.01, result?.transform?.fitScale ?? 1)
@@ -327,7 +331,7 @@ func defaultReadingScale(availableWidth: Double, pageWidth: Double) -> Double {
 
     func zoom(_ delta: Double) {
         zoomMode = .manual
-        scale = max(zoomPolicy.minimum, min(4, scale + delta))
+        scale = max(min(scale, zoomPolicy.minimum), min(4, scale + delta))
     }
     var atActualSize: Bool { zoomMode == .manual && scale == 1 }
     func fit() { zoomMode = .fit; adjustScale() }
@@ -409,7 +413,7 @@ func defaultReadingScale(availableWidth: Double, pageWidth: Double) -> Double {
 struct DiagramOptions: Equatable {
     var layout = DiagramLayoutMode.auto
     var palette = DiagramPalette.auto
-    var fit = DiagramFit.protectLabels
+    var fit = DiagramFit.fitContainer
 }
 
 /// The AppKit view is flipped. PDF page coordinates below use the top left,

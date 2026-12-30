@@ -243,6 +243,42 @@ enum ConflictChoice { case reload, copy, keep }
 
 @MainActor final class PareoApplicationDelegate: NSObject, NSApplicationDelegate {
     weak var coordinator: SessionCoordinator?
+    private var launchFiles: [URL] = []
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Finder's files and SwiftUI's initial window can arrive in either order.
+        // Use that window if present, before attempting to restore the last file.
+        guard let coordinator else { return }
+        coordinator.waitingForLaunchFiles = false
+        openFiles(launchFiles, in: coordinator)
+        launchFiles.removeAll()
+        for reader in coordinator.openSessions { reader.finishStartup() }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let coordinator else { return }
+        let files = urls.filter(\.isFileURL)
+        if coordinator.waitingForLaunchFiles {
+            launchFiles.append(contentsOf: files)
+        } else {
+            openFiles(files, in: coordinator)
+        }
+    }
+
+    private func openFiles(_ files: [URL], in coordinator: SessionCoordinator) {
+        guard let first = files.first else { return }
+        let sessions = coordinator.openSessions
+        let reader = sessions.first { $0.window?.isKeyWindow == true }
+            ?? sessions.first { $0.window?.isMainWindow == true }
+            ?? sessions.first { $0.window?.isVisible == true }
+            ?? sessions.first ?? coordinator.newWindow()
+        reader.activate()
+        if files.count == 1 && (!reader.busy || reader.pendingURL == first) {
+            reader.open(first)
+        } else {
+            coordinator.open(files, from: reader, preserveCurrent: true)
+        }
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let coordinator, coordinator.openSessions.contains(where: { $0.isDirty || $0.isComposing || $0.editPrompt != nil }) else {

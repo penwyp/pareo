@@ -122,6 +122,10 @@ erDiagram
         vector=tty_run(["--graphics","--print",str(path)],graphics=True)
         assert b"\x1b_Gf=100" in vector and b"iVBORw0" in vector
         assert "已忽略".encode() not in vector
+        wide_graph=Path(directory)/"wide.mmd"
+        wide_graph.write_text("flowchart LR\nA[An intentionally wide diagram label for a narrow terminal] --> B")
+        limited=tty_run(["--graphics","--print","--width","20",str(wide_graph)],graphics=True)
+        assert limited.split(b";",1)[0].endswith(b",c=20")
         invalid=Path(directory)/"invalid.md"
         invalid.write_text("```mermaid\nunsupported source\n```")
         degraded=tty_run(["--graphics","--print",str(invalid)],graphics=True)

@@ -33,7 +33,7 @@ import Testing
         #expect(clean.startupBehavior == .restoreLast && clean.defaultSidebar == .hidden && clean.recentLimit == 100)
         #expect(clean.defaultPaper == .system && clean.defaultFontFamily == .sans && clean.defaultColumnWidth.rawValue == 820)
         #expect(clean.defaultFontSize == 16 && clean.lineHeight == 1.55)
-        #expect(clean.diagramFit == .protectLabels && !clean.remoteResources)
+        #expect(clean.diagramFit == .fitContainer && !clean.remoteResources)
         #expect(clean.allowEditing && clean.sourceWrap && clean.syncScrolling && clean.saveMode == .manual)
 
         defaults.set(Paper.warm.rawValue, forKey: "pareo.paper")

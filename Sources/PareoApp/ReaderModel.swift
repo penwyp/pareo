@@ -762,18 +762,19 @@ struct FileStamp: Equatable {
     }
 
     func prepareStartup() {
-        // Finder may deliver the open event while the first scene is attaching.
         awaitingStartup = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.awaitingStartup else { return }
-            self.awaitingStartup = false
-            self.showEmptyOpen = self.preferences.startupBehavior == .emptyOpen
-            guard self.preferences.startupBehavior == .restoreLast,
-                  !self.defaults.bool(forKey: "pareo.closedLastDocument"),
-                  let entry = self.recentDocuments.first,
-                  FileManager.default.isReadableFile(atPath: entry.url.path) else { return }
-            self.openInPlace(entry.url, restore: entry)
-        }
+        if !coordinator.waitingForLaunchFiles { finishStartup() }
+    }
+
+    func finishStartup() {
+        guard awaitingStartup else { return }
+        awaitingStartup = false
+        showEmptyOpen = preferences.startupBehavior == .emptyOpen
+        guard preferences.startupBehavior == .restoreLast,
+              !defaults.bool(forKey: "pareo.closedLastDocument"),
+              let entry = recentDocuments.first,
+              FileManager.default.isReadableFile(atPath: entry.url.path) else { return }
+        openInPlace(entry.url, restore: entry)
     }
 
     var sourceLine: Int? {

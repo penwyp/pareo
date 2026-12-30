@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Pareo · 折光</title>
+  <defs>
+    <linearGradient id="base" x2="30%" y2="100%">
+      <stop stop-color="#9a89ff"/>
+      <stop offset=".5" stop-color="#6658f6"/>
+      <stop offset="1" stop-color="#3d2dcc"/>
+    </linearGradient>
+    <linearGradient id="paper" x2="28%" y2="100%">
+      <stop stop-color="#fff"/>
+      <stop offset=".5" stop-color="#edf6ff"/>
+      <stop offset="1" stop-color="#b5cef8"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0%" y2="100%">
+      <stop stop-color="#fff"/>
+      <stop offset=".5" stop-color="#fff"/>
+      <stop offset="1" stop-color="#30385e"/>
+    </linearGradient>
+    <path id="tile" d="M50 .6C73 .6 82 -.3 91 8.7S99.4 27 99.4 50 100 82.4 91 91 73 99.4 50 99.4 18 100 9 91 .6 73 .6 50 0 18 9 9 27 .6 50 .6Z"/>
+    <path id="stem" d="M24 33L44 23V76L24 86Z"/>
+    <path id="fold" d="M24 33L54 17C78 5 94 44 69 57L44 70V50L61 41C67 38 64 30 58 33L24 51Z"/>
+  </defs>
+  <g transform="translate(92 92) scale(8.4)" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <use xlink:href="#tile" y="1.1" fill="#131433" opacity=".12"/>
+    <use xlink:href="#tile" fill="url(#base)"/>
+    <use xlink:href="#tile" fill="none" stroke="url(#rim)" stroke-width="1.2" opacity=".28"/>
+    <use xlink:href="#tile" fill="none" stroke="#121733" stroke-width=".75" opacity=".12"/>
+    <g transform="translate(0 2.2)" fill="#101333" opacity=".15">
+      <use xlink:href="#stem"/>
+      <use xlink:href="#fold"/>
+    </g>
+    <use xlink:href="#stem" fill="url(#paper)"/>
+    <use xlink:href="#fold" fill="#fff"/>
+    <path d="M44 41.476L24 51L44 57Z" fill="#7c8ce1"/>
+  </g>
+</svg>

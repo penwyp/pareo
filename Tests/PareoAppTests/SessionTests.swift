@@ -82,6 +82,26 @@ struct SessionTests {
         }
     }
 
+    @Test func finderOpenTakesPriorityOverRestoreAndReusesReader() async throws {
+        let files = try Sandbox()
+        defer { files.clear() }
+        let app = SessionCoordinator(defaults: files.defaults)
+        app.recents.add(files.urls[2])
+        app.waitingForLaunchFiles = true
+        let delegate = PareoApplicationDelegate()
+        delegate.coordinator = app
+        delegate.application(.shared, open: [files.urls[0]])
+        #expect(app.openSessions.isEmpty)
+        let reader = app.session()
+        #expect(reader.awaitingStartup && !reader.busy)
+        delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        try await loaded(reader, files.urls[0])
+        #expect(!reader.canGoBack)
+        delegate.application(.shared, open: [files.urls[1]])
+        try await loaded(reader, files.urls[1])
+        #expect(app.openSessions.count == 1 && reader.canGoBack)
+    }
+
     @Test func multiOpenReuseAndReopenKeepSeparatePositions() async throws {
         let files = try Sandbox()
         defer { files.clear() }

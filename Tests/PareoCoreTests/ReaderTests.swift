@@ -346,15 +346,12 @@ struct DiagramCorpusTests {
         let output = TerminalRenderer.render(doc, width: 100)
         let label = try #require(Self.labels[name])
         #expect(output.contains(label))
-        #expect(maxColumns(output) <= 400)
+        #expect(maxColumns(output) <= 100)
         if ["flowchart", "sequence", "state", "er", "class"].contains(name) {
             #expect(!output.contains(String(source.prefix(while: { !$0.isNewline }))))
             #expect(!output.contains("已忽略"))
         }
-        if ["architecture", "block", "c4", "gantt", "gitgraph", "journey", "kanban", "mindmap",
-            "packet", "pie", "quadrant", "timeline", "xychart"].contains(name) {
-            #expect(maxColumns(TerminalRenderer.render(doc, width: 32)) <= 32)
-        }
+        #expect(maxColumns(TerminalRenderer.render(doc, width: 32)) <= 32)
     }
 }
 
@@ -520,6 +517,10 @@ struct DiagramReadingTests {
     }
 
     @Test func terminalReorientsOnlyWhenNeeded() {
+        let chain = "flowchart LR\nA[接收请求] --> B[检查权限] --> C[写入队列] --> D[提交事务] --> E[返回结果]"
+        let compact = Diagrams.terminal(chain, width: 80)
+        #expect(maxColumns(compact) <= 80 && compact.filter { $0 == "▶" }.count == 4)
+        #expect(compact.split(separator: "\n").count == 3)
         let source = "flowchart LR\n" + (0..<10).map { "N\($0)[Some Text \($0)] --> N\($0+1)" }.joined(separator: "\n")
         let narrow = Diagrams.terminal(source)
         let wide = Diagrams.terminal(source, width: 500)
@@ -675,10 +676,23 @@ struct TerminalDiagramTests {
         #expect(both.contains("▶") && both.contains("◀"))
     }
 
+    @Test func wideFanOutFitsWithoutHorizontalPaging() {
+        let source = "flowchart TD\nA[请求] --> B[鉴权] & C[缓存] & D[日志] & E[监控]"
+        let wide = Diagrams.terminal(source, width: 80)
+        #expect(wide.contains("▼") && !wide.contains("▶"))
+        let narrow = Diagrams.terminal(source, width: 32)
+        #expect(narrow.contains("┌") && narrow.contains("▶") && maxColumns(narrow) <= 32)
+        for width in [20, 32, 80] {
+            let art = Diagrams.terminal(source, width: width)
+            #expect(maxColumns(art) <= width && !art.contains("--app"))
+            for text in ["请求", "鉴权", "缓存", "日志", "监控"] { #expect(art.contains(text)) }
+        }
+    }
+
     @Test func groupedAdjacency() {
         let edges = (0..<101).map { "A -.->|读写| N\($0)[客户<br/>实例\($0)]" }
         let art = Diagrams.terminal("flowchart TD\n" + edges.joined(separator: "\n"), width: 44)
-        #expect(art.contains("按起点分组") && art.contains("101 条边"))
+        #expect(!art.contains("按起点分组") && !art.contains("--app"))
         #expect(art.contains("├┄ 读写 ┄▶") && art.contains("└┄ 读写 ┄▶ 客户 · 实例100"))
         #expect(!art.contains("<br") && !art.contains("flowchart") && maxColumns(art) <= 44)
         let fan = (1...20).map { "N\($0)" }.joined(separator: " & ")

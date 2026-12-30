@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pareo · 图标画廊</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--bg:#f6f7f9;--panel:white;--ink:#1d1e24;--soft:#636671;--muted:#848894;--line:#e7e8ec;--hover:#edeef3;--heart:#eb4265;--shadow:rgba(34,39,55,.055);--width:182px;--icon:108px}
+:root.dark{color-scheme:dark;--bg:#151519;--panel:#222329;--ink:#fafafa;--soft:#c2c2cb;--muted:#a0a2ac;--line:#32333c;--hover:#393943;--heart:#ff6988;--shadow:#0002}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+button,input,a{font:inherit;color:inherit;-webkit-tap-highlight-color:transparent}
+button,a{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;background:transparent;padding:0;cursor:pointer;border-radius:10px;white-space:nowrap;text-decoration:none;transition:background .15s,color .15s}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #7c83fe;outline-offset:1px}
+button:hover,a:hover{background:var(--hover)}
+button:disabled{opacity:.5;cursor:default}
+svg{display:block;flex-shrink:0}
+[hidden]{display:none!important}
+.wrap{width:min(91%,1360px);margin:auto}
+header{background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:3}
+.bar,.tools,.row,.caption,.actions,.sizes,.previewTitle{display:flex;align-items:center}
+.bar{height:74px;gap:14px}
+.brand{gap:10px;font-size:24px;letter-spacing:-1px;font-weight:720}
+.brand:hover{background:none}
+h1{font-size:16px;font-weight:550;margin:0;letter-spacing:.04em}
+.divider{height:19px;width:1px;background:var(--line)}
+.push{margin-left:auto}
+.round{width:36px;height:36px;border-radius:50%}
+#shortlist,.action{border:1px solid var(--line);height:38px;padding:0 14px;font-weight:500;background:var(--panel);box-shadow:0 1px 2px var(--shadow)}
+#shortlist:hover,.action:hover{background:var(--hover)}
+#shortlist[aria-pressed=true],.primary,.primary:hover{color:var(--panel);background:var(--ink);border-color:var(--ink)}
+#shortlist b{font:600 12px/20px -apple-system,sans-serif;padding:0 6px;border-radius:7px;background:var(--hover);color:var(--soft)}
+#shortlist[aria-pressed=true] b{background:#8884;color:inherit}
+.tools{justify-content:space-between;gap:16px;margin:28px 0 22px}
+#filters{display:flex;gap:5px;overflow:auto;scrollbar-width:none}
+#filters::-webkit-scrollbar{display:none}
+#filters button{height:36px;border-radius:22px;font-weight:500;color:var(--soft);padding:0 17px}
+#filters button[aria-pressed=true]{background:var(--ink);color:var(--panel)}
+#filters span{font-size:12px;font-variant-numeric:tabular-nums;opacity:.8}
+.zoom{gap:8px;color:var(--soft)}
+input{width:112px;margin:0;cursor:pointer;appearance:none;background:transparent;height:28px;--track:linear-gradient(to right,var(--ink) 0 var(--progress,40%),var(--line) var(--progress,40%) 100%)}
+input::-webkit-slider-runnable-track{background:var(--track);height:4px;border-radius:4px}
+input::-webkit-slider-thumb{appearance:none;background:white;border:1px solid #0002;width:16px;height:16px;border-radius:16px;margin-top:-6px;box-shadow:0 1px 4px #0003}
+input::-moz-range-track{background:var(--track);height:4px}
+input::-moz-range-thumb{background:white;border:1px solid #0002;box-shadow:0 1px 4px #0003}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--width)),1fr));gap:16px;padding-bottom:48px}
+.card{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:0 2px 4px -2px var(--shadow);transition:box-shadow .2s,border-color .2s;min-width:0}
+.card:hover,.card:focus-within{box-shadow:0 6px 20px var(--shadow);border-color:color-mix(in srgb,var(--muted) 48%,var(--panel))}
+.open{display:flex;width:100%;flex-direction:column;gap:0;border-radius:inherit;overflow:hidden}
+.open:hover{background:none}
+.stage{display:grid;place-items:center;width:100%;padding:calc(var(--icon) * .29) 0 calc(var(--icon) * .23)}
+.art{width:var(--icon);height:auto;max-width:78%;overflow:visible;filter:drop-shadow(0 1px 1px #11132f25) drop-shadow(0 4px 5px #11132f20);transition:transform .25s}
+.open:hover .art{transform:scale(1.06)}
+.caption{width:100%;padding:0 40px 15px 16px;gap:9px;height:38px;font-weight:500;font-size:14px;text-align:left}
+.num{font:12px/1.4 ui-monospace,"SF Mono",Menlo,monospace;color:var(--muted);letter-spacing:-.03em}
+.love{color:var(--muted);position:absolute;bottom:8px;right:8px}
+.love[aria-pressed=true],.love:hover,#pick[aria-pressed=true]{color:var(--heart)}
+.love:hover{background:#f66a870e}
+#savedBar{margin:26px 0 20px;gap:10px}
+#savedBar strong{font-size:18px}
+#empty{text-align:center;padding:15vh 0;color:var(--soft)}
+#empty button{margin:14px auto}
+dialog{width:min(466px,94vw);padding:18px;border:1px solid var(--line);border-radius:24px;color:var(--ink);background:var(--panel);box-shadow:0 24px 80px #0003}
+dialog::backdrop{background:#10121f62;backdrop-filter:blur(7px)}
+.previewTitle{gap:10px;padding-left:6px}
+#name{font-size:18px;margin:0}
+#family{color:var(--soft);font-size:13px}
+#big{justify-content:space-between;margin:26px 0 30px}
+#big .art{width:min(228px,52vw,35vh);max-width:65%;filter:drop-shadow(0 2px 2px #13183424) drop-shadow(0 8px 12px #13183424)}
+.sizes{justify-content:center;align-items:end;gap:12%;padding:20px 0 14px;background:var(--bg);border-radius:16px}
+.sizes span{display:grid;justify-items:center;gap:10px}
+.sizes .art{width:var(--size);max-width:none;filter:drop-shadow(0 1px 2px #0002)}
+.actions{margin-top:18px;gap:8px}
+.actions>*{flex:1}
+#toast{position:fixed;bottom:32px;left:50%;transform:translateX(-50%);padding:11px 20px;border-radius:12px;background:var(--ink);color:var(--panel);max-width:90%;box-shadow:0 4px 20px #0002}
+@media(max-width:850px){
+ .wrap{width:94%}.zoom{display:none}#grid{gap:12px;grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
+ .tools{margin:20px 0 16px}#filters{gap:2px}#filters button{padding:0 13px}
+}
+@media(max-width:560px){
+ .bar{height:62px;gap:8px}.brand{font-size:21px;gap:6px}.brand svg{width:28px}h1{font-size:14px}
+ #shortlist{padding:0 9px;gap:5px;height:34px}#shortlist span{display:none}
+ #grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;--icon:92px}
+ .caption{padding-left:11px;gap:6px;font-size:13px}.num{font-size:11px}.love{right:3px}
+ #filters{width:100%;justify-content:space-between;gap:0}#filters button{padding:0 clamp(5px,calc(6vw - 14px),11px);font-size:13px;height:33px}
+ .action{padding:0 7px;font-size:13px}dialog{padding:14px}.sizes{gap:0;justify-content:space-evenly}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+#grid.compare{grid-template-columns:repeat(3,minmax(0,1fr));--icon:clamp(120px,16vw,224px)!important}
+.compare .caption{justify-content:center;font-size:18px;padding:0 0 20px}
+.compare .caption .num{font-size:14px}
+.compare .sizes{width:calc(100% - 32px);justify-content:space-evenly;gap:0;margin-bottom:16px}
+.compare .love{top:12px;right:12px}
+.compare [data-id="2"]{border-color:#796aff;box-shadow:0 0 0 1px #796aff}
+.compare [data-id="2"]::before{content:"定稿";position:absolute;top:12px;left:12px;color:white;background:#6554ee;font-size:12px;padding:2px 9px;border-radius:20px;pointer-events:none}
+@media(max-width:900px){
+ .compare .sizes{display:grid;grid-template-columns:repeat(2,1fr);row-gap:16px}
+ .compare .sizes{width:calc(100% - 16px);margin-bottom:8px}
+}
+@media(max-width:680px){
+ #grid.compare{--icon:clamp(64px,17vw,112px)!important;gap:6px}
+ .compare .stage{padding-top:42px}
+ .compare .caption,.compare .sizes{flex-direction:column;align-items:center;gap:6px;height:auto;font-size:14px}
+ .compare .caption .num{font-size:12px}
+ .compare .sizes{gap:18px}
+ .compare .sizes{display:flex}
+ .compare .love{top:2px;right:2px}
+ .compare [data-id="2"]::before{top:9px;left:7px}
+ #filters button{padding:0 clamp(4px,1.9vw,8px)}
+ #filters span{display:none}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <button class="brand" aria-label="Pareo，查看全部图标">
+      <svg width="33" height="36" viewBox="0 0 34 36" aria-hidden="true"><defs>
+        <linearGradient id="brand" x2=".4" y2="1"><stop stop-color="#9485ff"/><stop offset="1" stop-color="#4942ed"/></linearGradient>
+      </defs><path d="M3 9L18 2Q31 -2 32 10Q33 19 24 23L13 28V18L20 15Q25 12 21 10L3 19Z" fill="url(#brand)"/><path fill="#3931bd" d="M3 12L13 8V30L3 35Z"/><path fill="url(#brand)" d="M3 9L18 2Q26 -1 30 5L13 13L3 19Z"/></svg>
+      Pareo
+    </button>
+    <div class="divider"></div><h1>图标画廊</h1>
+    <button class="round push" id="theme"></button>
+    <button id="shortlist" aria-label="我的收藏"><span>我的收藏</span><b>0</b></button>
+  </div>
+</header>
+<main class="wrap">
+  <div class="tools">
+    <nav id="filters" aria-label="图标分类"></nav>
+    <div class="row zoom">
+      <button class="round" id="smaller" title="缩小图标" aria-label="缩小图标"></button>
+      <input id="scale" type="range" aria-label="图标大小" min="0" max="10" value="4">
+      <button class="round" id="larger" title="放大图标" aria-label="放大图标"></button>
+    </div>
+  </div>
+  <div id="savedBar" class="row" hidden>
+    <strong>我的收藏</strong>
+    <button class="action push" id="all">查看全部</button>
+    <button class="action primary" id="copy">复制编号</button>
+  </div>
+  <section id="grid" aria-label="图标方案"></section>
+  <div id="empty" hidden>点击图标旁的爱心，即可在这里对比喜欢的方案。<br><button class="action primary">浏览图标</button></div>
+</main>
+<dialog aria-labelledby="name">
+  <div class="previewTitle">
+    <span class="num" id="number"></span><h2 id="name"></h2><span id="family"></span>
+    <button class="round push" id="close" aria-label="关闭预览" title="关闭 (Esc)"></button>
+  </div>
+  <div class="row" id="big">
+    <button class="round" id="prev" aria-label="上一款" title="上一款 (←)"></button>
+    <button class="round" id="next" aria-label="下一款" title="下一款 (→)"></button>
+  </div>
+  <div class="sizes"></div>
+  <div class="actions">
+    <button id="pick" class="action"></button>
+    <a class="action" id="svgFile" download>下载 SVG</a>
+    <button class="action primary" id="pngFile">下载 PNG</button>
+  </div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const categories = ['书页','字母 P','终端','几何','自然'];
+// All shapes share a 100 × 100 drawing space. Prefix paint IDs for inline previews.
+const path = (d,c='white',extra='') => '<path d="'+d+'" fill="'+c+'" '+extra+'/>';
+const line = (d,c='white',w=5) => path(d,'none','stroke="'+c+'" stroke-width="'+w+'" stroke-linecap="round" stroke-linejoin="round"');
+const rect = (x,y,w,h,r,c='white') => '<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+r+'" fill="'+c+'"/>';
+const dot = (x,y,r,c='white') => '<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+c+'"/>';
+const group = (s,t='',opacity=1) => '<g opacity="'+opacity+'" transform="'+t+'">'+s+'</g>';
+const rot = (s,a,x=50,y=50) => group(s,'rotate('+[a,x,y].join(' ')+')');
+const repeat = (n,f) => Array.from({length:n},(_,i)=>f(i)).join('');
+const grad = (id,colors,x=0,y=1,x1=0,y1=0) => '<linearGradient id="@'+id+'" x1="'+x1+'" y1="'+y1+'" x2="'+x+'" y2="'+y+'">'+colors.split(' ').map((c,i,a)=>'<stop offset="'+i/(a.length-1)+'" stop-color="#'+c+'"/>').join('')+'</linearGradient>';
+const W='white', ink='#1c2237', paper='url(#@paper)', ice='url(#@ice)', sun='url(#@sun)', pink='url(#@pink)', aqua='url(#@aqua)', violet='url(#@violet)', blue='url(#@blue)';
+const paints={
+  paper:'ffffff fffcf4 eadbca',ice:'ffffff edf6ff b5cef8',sun:'fff89a ffc44c ff8626',
+  pink:'ffab94 ff577b d03172',aqua:'c6fffa 45f6da 00b1b8',violet:'f7ccff b181ff 7259ff',blue:'8ef5ff 499dff 3453ed'
+};
+const spark=(x,y,r,c=W)=>group(path('M0 -1Q.1 -.1 1 0Q.1 .1 0 1Q-.1 .1 -1 0Q-.1 -.1 0 -1Z',c),'translate('+x+' '+y+') scale('+r+')');
+const ring=(x,y,r,color,w)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="none" stroke="'+color+'" stroke-width="'+w+'"/>';
+const float=s=>group(s,'translate(0 2.2)',.15).replaceAll(/fill="(?!none)[^"]+"/g,'fill="#101333"').replaceAll(/stroke="[^"]+"/g,'stroke="#101333"')+s;
+const tile = 'M50 .6C73 .6 82 -.3 91 8.7S99.4 27 99.4 50 100 82.4 91 91 73 99.4 50 99.4 18 100 9 91 .6 73 .6 50 0 18 9 9 27 .6 50 .6Z';
+const designs=[];
+function add(name,colors,body){
+  const defs=grad('base',colors,.3)+grad('rim','ffffff ffffff 30385e');
+  const content='<defs>'+defs+Object.entries(paints).filter(([key])=>body.includes('#@'+key+')')).map(([key,c])=>grad(key,c,.28)).join('')+'<clipPath id="@clip">'+path(tile)+'</clipPath></defs>'+
+    path(tile,'url(#@base)')+'<g clip-path="url(#@clip)">'+body+'</g>'+
+    path(tile,'none','stroke="url(#@rim)" stroke-width="1.2" opacity=".28"')+path(tile,'none','stroke="#121733" stroke-width=".75" opacity=".12"');
+  designs.push({name,category:categories[designs.length%5],id:designs.length+1,content});
+}
+const book=(left=W,right=ice)=>path('M50 32Q37 21 16 24V71Q36 69 50 79Z',left)+path('M50 32Q63 21 84 24V71Q64 69 50 79Z',right);
+const bookLines=(c,w=3)=>line('M25 37Q34 37 42 41M25 47Q34 47 42 51M25 57Q34 57 39 60',c,w);
+const mark=(c,x=57,y=18,w=14,h=37)=>group(path('M0 0H14V37L7 31L0 37Z',c),'translate('+x+' '+y+') scale('+w/14+' '+h/37+')');
+const chevron=(c=W,w=7)=>line('M22 32L42 50L22 68M50 69H76',c,w);
+const windowBar=(c='#fff3')=>rect(13,20,74,60,10,c)+repeat(3,i=>dot(22+i*7,28,2,['#ff7769','#ffcb57','#64e696'][i]));
+const page=(c=W,f='#0002')=>path('M28 16H58L78 36V77Q78 84 71 84H28Q21 84 21 77V23Q21 16 28 16',c)+path('M58 16V29Q58 36 65 36H78Z',f);
+const P=(c=W)=>path('M27 82V18H54A23 23 0 0 1 54 64H43V82ZM43 32V50H53A9 9 0 0 0 53 32Z',c,'fill-rule="evenodd"');
+const ocean='39d8ce 079f9f 036273', night='404760 202638 0d1020', indigo='9a89ff 6658f6 3d2dcc', sky='68daff 2f8aff 1747d9', coral='ffb277 ff6659 e72b56', porcelain='ffffff f8f9ff dce2ee', sand='fff4dd ffdfaf e7ad7c', plum='77479f 3d2469 211f4c', forest='70cf9f 1d926c 075049';
+// 01–05
+add('初卷',ocean,float(book('#f6fffe',ice)+bookLines('#41b7b6')+mark(sun,62,24,12,31)));
+add('折光',indigo,float(path('M24 33L44 23V76L24 86Z',ice)+path('M24 33L54 17C78 5 94 44 69 57L44 70V50L61 41C67 38 64 30 58 33L24 51Z',W)+path('M44 41.476L24 51L44 57Z','#7c8ce1')));
+add('夜航',night,windowBar('#070c19')+line('M25 42L39 54L25 66',aqua,6)+rect(47,62,25,6,3,'#f6f8ff'));
+add('叠境',porcelain,float(['#4343de',blue,aqua].map((c,i)=>group(path('M16 60L46 44Q50 42 54 44L84 60Q89 63 84 66L54 82Q50 84 46 82L16 66Q11 63 16 60',c),'translate(0 '+(-i*13)+')')).join('')));
+add('落日', 'ff7066 ffa15a ffda83', dot(54,44,23,'#fff6bb')+path('M0 60Q25 43 57 62T100 50V100H0','#d74954')+path('M0 80Q28 80 61 63Q88 50 100 57V100H0','#89335a')+path('M0 79Q20 68 58 80T100 73V100H0','#3e274b')+line('M20 30Q25 30 27 34Q29 29 34 28M34 22Q37 22 39 25Q41 22 44 22','#a73c40',2));
+// 06–10
+add('蓝笺',sky,float(rot(rect(25,17,50,68,6,'#92ceff'),-13)+rot(rect(25,16,50,68,6,ice)+rect(34,30,21,6,2,'#337ef1')+line('M35 46H65M35 55H65M35 64H55','#76b2ff',3.6)+mark(pink,59,16,10,23),7)));
+add('铸字','ff974e ff5c26 ee3b14',float(path('M23 19H53Q80 19 80 39Q80 61 49 61H46V72Q46 77 56 77V81H23V77Q31 77 31 71V29Q31 23 23 23ZM46 25V55H51Q64 55 64 40Q64 24 51 25Z',paper,'fill-rule="evenodd"')));
+add('语法','2a3059 171333 100d25',float(line('M32 34L16 50L32 66M68 34L84 50L68 66',violet,7)+line('M57 25L43 75',aqua,7)));
+add('环流','114584 0c2257 121839',repeat(3,i=>rot(path('M50 17A33 33 0 0 1 78.58 66.5L64 58A16 16 0 0 0 50 34Q30 34 23 50Q20 21 50 17',[aqua,blue,violet][i]),i*120)));
+add('新芽',forest,float(path('M23 73Q9 26 78 17Q86 80 32 78L63 35Z',paper)+path('M31 77L63 35Q51 62 48 76Z','#c3eaa3')+line('M20 85L40 63','#ecffd2',4)));
+// 11–15
+add('书脊',porcelain,float(rot(rect(24,15,54,70,7,'#992032')+rect(25,17,51,64,6,paper)+rect(24,13,54,64,6,pink)+line('M34 14V76','#8b124451',2)+line('M43 30H68M43 37H59','#fff2db',3)+mark(sun,55,67,13,22),-9)));
+add('弧线','42e0f7 1386ef 1040c6',float(line('M30 78V42A21 21 0 1 1 51 63H48',W,12)+dot(51,42,7,sun)));
+add('井号','ffc950 ff9537 ff501a',float(line('M39 22L29 78M70 22L60 78',paper,9)+line('M23 39H81M19 61H77',W,9)));
+add('棱镜','fc8cb0 e7448e 9c257f',float(path('M50 14L87 77H13Z',pink)+path('M50 14V55L13 77Z',paper)+path('M50 14L87 77L50 55Z','#ffd6e4')+path('M13 77L50 55L87 77Z','#ff947b')));
+add('月读','3b418c 24245b 10132d',path('M43 19A29 29 0 1 0 76 56A25 25 0 0 1 43 19Z',paper)+spark(62,31,12,sun)+spark(79,52,6)+spark(28,17,4)+dot(76,18,2)+path('M2 87Q30 68 50 84Q73 69 98 87V100H0','#7d83ff'));
+// 16–20
+add('索引','27536a 143c4f 0b202d',line('M50 34Q35 24 16 27V70Q36 67 50 77Q64 67 84 70V27Q65 24 50 34ZM32 46L50 59L68 46','#edfff8',4)+dot(32,46,6)+dot(68,46,6)+dot(50,59,6,sun));
+add('像素','bef781 75da81 00a282',float(path('M25 82V18H67V25H75V55H67V63H41V82ZM41 32V49H59V32Z','#113d37','fill-rule="evenodd"')+rect(62,70,11,11,1,W)));
+add('指令',plum,float(line('M38 38V28A10 10 0 1 0 28 38H72A10 10 0 1 0 62 28V72A10 10 0 1 0 72 62H28A10 10 0 1 0 38 72Z',paper,6.3)));
+add('织带','fffcf3 fff2dc f4dfc3',float(repeat(4,i=>rot(path('M14 48V30Q14 14 30 14H52L36 30H30V48Z',['#fe694e','#ffb225','#2db492','#2557bb'][i]),i*90))+rot(rect(39,39,22,22,5,ink),45)));
+add('雪峰','66dbe1 56aeec 4267ce',dot(69,29,13,'#ffe99a')+path('M0 80L27 39L41 58L58 23L100 80V100H0',ice)+path('M58 23L84 58L66 50L55 58L45 51Z',W)+path('M0 77L27 39L20 66L41 58L33 78L60 53L100 79V100H0','#526aca')+path('M0 89Q58 83 100 63V100H0','#214883'));
+// 21–25
+add('晨刊','fff8eb f8eddd e5ceba',float(rot(page(paper,'#ffc682')+rect(30,27,20,6,1,ink)+rect(30,42,16,21,1,'#ef6a45')+line('M53 44H68M53 52H68M53 60H64M31 71H66',ink,3),9)));
+add('霓虹',night,group(line('M29 79V23H55A18 18 0 0 1 55 59H42V79',blue,12),'',.48)+line('M29 79V23H55A18 18 0 0 1 55 59H42V79',aqua,5)+line('M43 35H54Q66 41 54 47H43Z',pink,4));
+add('光标',ocean,float(chevron(paper,9))+dot(74,26,5,sun));
+add('动势','ffd772 fda949 f27844',float(repeat(3,i=>rot(rect(18+i*22,25,15,50,7.5,[ink,W,ink][i]),24))));
+add('鲸屿',sky,path('M0 65Q28 53 50 67T100 64V100H0','#0d67bc')+path('M12 49Q14 36 30 39C48 39 53 64 73 37Q84 74 47 75Q14 75 12 49Z',ice)+dot(28,55,2.6,ink)+path('M71 43Q55 41 55 27Q65 26 71 34Q75 24 88 25Q86 38 74 43Z',paper)+line('M18 35Q24 30 28 38M28 38Q25 23 17 25','#b2faff',3));
+// 26–30
+add('书架',night,float(rect(18,25,14,51,3,pink)+rect(35,17,16,59,3,ice)+rot(rect(60,26,15,51,3,sun),-17)+line('M21 35H29M39 64H47M60 39L68 36','#20264366',3)+line('M14 81H86','#9ba7c4',3)));
+add('留白','fff8ee fff0df f9d2c0',float(P('#ed4d36'))+dot(53,41,5,ink));
+add('降落',sky,float(line('M18 67V33L35 52L52 33V67',W,7)+path('M65 31H76V53H85L70 70L55 53H65Z',ice)));
+add('洞见','a090ff 7044dc 391e8c',float(path('M9 50Q49 -5 91 50Q51 105 9 50Z',ice)+dot(50,50,21,violet)+dot(50,50,12,ink)+dot(56,43,5)));
+add('花信','ffcae5 ff94ab f16c83',float(repeat(6,i=>rot(rect(40,14,20,37,10,paper),60*i))+dot(50,50,12,sun)));
+// 31–35
+add('夜卷',plum,book('#ac94ee','#8877dd')+group(book(paper,ice),'translate(5 -9) scale(.9 1)')+line('M50 25V69','#bdb8de',2)+spark(71,24,12,sun)+spark(30,42,7,'#795cd9'));
+add('连笔','24252c 181920 0a0b10',float(line('M16 58C28 62 34 19 58 19S82 51 52 55Q37 56 46 43T55 33M49 31L27 81',sun,6.5)));
+add('管道','06aa93 087469 064640',float(line('M17 37L30 50L17 63M70 37L83 50L70 63',W,6)+line('M50 25V75','#ffcf5b',7)));
+add('风车',porcelain,float(repeat(4,i=>rot(path('M50 50L20 32Q22 15 50 12Z',[pink,sun,aqua,blue][i]),i*90)))+dot(50,50,5.5,W));
+add('潮生','162b64 0f449f 107fcb',repeat(3,i=>group(path('M-5 57C24 84 33 5 88 38C62 37 68 64 105 55V104H-5Z',[ice,aqua,blue][i]),'translate(0 '+i*15+')'))+dot(27,26,4)+dot(17,39,2.4));
+// 36–40
+add('墨页','ffd66f ffc342 f7921f',float(path('M13 21Q31 21 46 33V79Q29 67 13 67Z',ink)+path('M54 33Q69 21 87 21V67Q71 67 54 79Z',ink)+mark('#ffbf40',67,22,9,25)));
+add('星轨','4b59c6 373195 171739',float(P(ice))+rot('<ellipse cx="50" cy="50" rx="44" ry="11" fill="none" stroke="#78ecff" stroke-width="3"/>',-32)+spark(75,32,10,sun));
+add('日志',porcelain,windowBar(ink)+line('M23 43H31M23 54H31M23 65H31','#7784ae',3)+line('M40 43H71M40 65H62',aqua,4)+line('M40 54H53','#ffbe68',4));
+add('奇点',night,repeat(14,i=>rot(line('M50 15V34',['#7c68ff','#9992ff','#aad3ff','#d2faff','#b3ffee','#65ecca','#28b7cf'][i%7],6),i*360/14))+dot(50,50,7));
+add('萤火','29507b 102843 07152d',repeat(7,i=>dot([14,28,73,87,41,21,74][i],[55,19,28,65,86,73,82][i],i%2+1,'#ffed98'))+rot(path('M50 39Q22 7 18 35Q19 52 50 54Q81 52 82 35Q78 7 50 39',aqua)+rect(40,30,20,44,10,ink)+dot(50,68,11,sun)+line('M43 48H57','#fadb62',3),28));
+// 41–45
+add('折角',coral,float(page(paper,'#ffc090')+line('M33 48H66M33 58H66M33 68H52','#f37650',4)+rect(32,29,14,8,2,pink)));
+add('回环','31dfbd 03aa95 03625d',float(line('M25 80V40A25 25 0 1 1 50 65H39V40A11 11 0 1 1 50 51','#ddffec',7)));
+add('花括号','26282f 17181d 050509',float(line('M37 20C19 20 38 50 17 50C38 50 19 80 37 80M63 20C81 20 62 50 83 50C62 50 81 80 63 80',sun,6)+dot(50,50,5)));
+add('小径',forest,float(repeat(4,i=>rot(path('M15 49Q15 15 49 15V29Q29 29 29 49Z',i===2?sun:ice),90*i)))+rot(rect(41,41,18,18,4,paper),45));
+add('朝霞','958afc ffacca ffe390',dot(50,51,25,'#fff3ae')+repeat(3,i=>group(path('M0 68Q24 45 50 64T100 58V100H0',['#df7caa','#995a9c','#52387d'][i]),'translate(0 '+i*12+')'))+line('M18 34H39M66 41H88M76 34H82','#fff9',3));
+// 46–50
+add('速读','66d9fb 4d72f0 4034bf',float(path('M13 30Q30 22 50 36Q61 24 87 21L75 68Q57 69 50 79Q40 69 23 68Z',ice)+path('M50 36L40 19Q56 21 63 28L50 79Z','#b7e4ff')+line('M7 43H29M12 54H33',W,4)));
+add('圆点','17181e 0c1019 060810',repeat(8,y=>repeat(6,x=>['111110','110011','110011','110011','111110','110000','110000','110000'][y][x]==='1'?dot(28+x*9,18.5+y*9,3.7,[W,'#c9f8ff','#90ffed','#6af7d4','#41ecca','#44d6d3','#29b4d7','#5a99ff'][y]):'')));
+add('分屏','a5a8ff 7364ec 5240d1',float(rect(12,21,76,58,9,ice)+path('M49 21H21Q12 21 12 30V70Q12 79 21 79H49Z',ink)+line('M21 42L30 50L21 58M33 59H40',aqua,3.4)+line('M58 39H77M58 49H77M58 59H70','#666cc7',3.5)));
+add('坐标','fafaef eceee0 cdd8cd',ring(50,50,30,'#334848',5)+rot(path('M50 9L60 50L50 91L40 50Z','#234346')+path('M50 9L60 50H40Z',pink),35)+dot(50,50,4));
+add('青松','a3e3cd 51b7a2 278b86',dot(67,31,14,'#ffebaf')+path('M0 71L30 45L53 70L81 52L100 71V100H0','#c5ede0')+repeat(3,i=>group(path('M0 -30L-13 -6H-7L-19 11H-10L-24 30H24L10 11H19L7 -6H13Z',['#208777','#125960','#093c48'][i]),['translate(78 80) scale(.9)','translate(20 76) scale(1)','translate(47 61) scale(1.4)'][i])));
+// 51–55
+add('扉页','f6cc87 dd904f b85b28',float(rect(19,15,62,70,6,'#83432b')+rect(23,15,58,66,5,paper)+rect(23,15,9,66,2,'#b66535')+line('M43 34H71M43 42H64','#ad633b',3.3)+mark('#288477',55,59,13,29)));
+add('双影','fff7fb fbe8ff d7d5ff',group(P('#ff6297'),'translate(-6 -3)',.9)+group(P('#5545ed'),'translate(6 3)',.83));
+add('分支','ff9068 f25048 d6234d',float(line('M32 24V75M32 65C32 45 68 60 68 32',W,6)+ring(32,25,8,W,5)+dot(32,25,5,'#f87558')+dot(32,75,10,paper)+dot(68,30,11,sun)));
+add('折面',indigo,float(path('M50 11L84 30V69L50 89L16 69V30Z',ice)+path('M16 30L50 49V89L16 69Z',violet)+path('M84 30L50 49V89L84 69Z',blue)+path('M50 49L66 40V59L50 69L34 59V40Z',W)));
+add('鹤影',coral,float(path('M10 32L38 42L55 71L22 61Z','#ffe2c6')+path('M38 42L74 12L61 58L55 71Z',W)+path('M55 71L73 35L88 30L79 40L73 41L66 68Z',paper)+path('M22 61L55 71L45 86Z','#fff6db')+path('M38 42L61 58L55 71Z','#e7b89f')));
+// 56–60
+add('彩签',porcelain,float(repeat(4,i=>group(rect(25,13,49,65,6,['#5353cf','#469feb','#39ceaf',paper][i]),'rotate('+((i-1.5)*16)+' 50 83)'))+rot(mark(pink,52,13,12,29)+line('M34 51H64M34 60H56','#c4ada2',3),24,50,83)));
+add('圆章','a43858 811439 48132d',ring(50,50,36,'#f5c485',2)+ring(50,50,31,'#f5c485',1)+group(P(sun),'translate(16 16) scale(.68)'));
+add('脚本','b9ffcd 5ad4a2 14a87f',float(rect(18,18,64,65,8,'#123d39')+line('M33 28H27V72H33M67 28H73V72H67','#86fdd2',4)+line('M41 40L50 49L41 58M52 59H61',W,4)));
+add('回声','222733 171721 060810',repeat(5,i=>ring(50,50,34-i*7,['#595cff','#4795fc','#30c7ff','#53e7e4','#e3ffdb'][i],4)));
+add('极光','0f173a 19466b 159798',repeat(5,i=>group(path('M-5 30C36 95 70 -13 110 38L109 55C70 6 43 102 -5 44Z',[aqua,'#83ffbc','#71e4e9','#7278ff','#8592ff'][i]),'translate(0 '+i*7+')',.86-i*.11))+path('M0 79L21 71L28 76L55 66L68 75L82 71L100 81V100H0','#0a1835')+spark(25,22,6)+spark(48,33,4)+dot(74,14,1.7));
+// 61–65
+add('寻章','6276f1 334ccd 172681',float(rot(rect(17,17,49,62,5,ice)+line('M26 30H55M26 39H45M26 48H48M26 57H40','#7587cb',3),-6)+line('M67 67L81 81',ink,9)+dot(55,54,18,'#a6e9ff')+ring(55,54,18,ink,5)+line('M47 51Q48 46 54 46',W,3)));
+add('书写','f2fffa d8fcf1 b6e4da',float(path('M22 77L37 22H63C91 22 78 61 54 61H42L37 77Z M46 48H56C65 48 69 35 60 35H50Z','#14796b','fill-rule="evenodd"')+path('M22 77L37 77L25 87Z',ink)+line('M44 83H73','#25aa97',3)));
+add('重定向','ffebaa ffd66a f7ad3b',float(line('M20 32L40 50L20 68M48 32L68 50L48 68',ink,8)+rect(65,71,18,6,3,'#e9422f')));
+add('光盘','fffcf9 e7e8f3 d0d3eb',dot(50,50,36,ink)+repeat(4,i=>ring(50,50,32-i*4,'#596078',.8))+repeat(2,i=>rot(path('M50 50L33 19Q42 14 51 15Z','#e0eaff33'),180*i))+dot(50,50,15,pink)+dot(50,50,4,ice));
+add('沙丘','ffba76 ffe1a1 fff0cf',dot(37,35,16,'#ff6348')+path('M0 68Q82 35 100 56V100H0','#ffac46')+path('M0 48Q21 46 70 72L100 82V100H0','#ea692e')+path('M0 95C34 65 55 85 100 61V100H0','#ab3a32')+path('M0 88Q24 75 74 100H0','#662634'));
+// 66–70
+add('引文','2e4156 132236 0c1827',float(book('#fff7df',paper)+repeat(2,i=>group(path('M0 0V12H10V2H5Q5 -5 11 -6V-10Q1 -9 0 0','#dc7a4b'),'translate('+(29+30*i)+' 48)'))));
+add('切片',sky,float(path('M22 32L43 15H60Q79 15 79 34L60 52H42L58 35H22Z',ice)+path('M22 46H44L22 68ZM22 78L44 56H69L53 70H42V83H22Z',W)));
+add('节点','62e3d8 17aea9 02657b',float(line('M50 26V48H23V71M50 48H77V71',W,5)+rect(35,14,30,22,6,paper)+rect(10,59,26,23,6,ice)+rect(64,59,26,23,6,sun)));
+add('星芒','ae89ff 614cde 281778',float(spark(44,54,38,paper)+spark(72,25,12,sun)+spark(74,74,8,aqua)));
+add('溪谷','f4f8bd 97e4d8 59bad7',dot(33,27,12,'#ffed98')+path('M0 61L17 35L29 46L53 26L73 48L90 30L100 51V100H0','#4cbaa9')+path('M0 49L63 64L100 45V100H0','#177e70')+path('M0 67L75 78L100 64V100H0','#0d494f')+path('M41 59C101 65 5 72 81 100H26C-7 71 92 71 41 59',ice));
+// 71–75
+add('书灯','343263 1f204a 0b102c',path('M40 31L14 77H86L60 31Z','#ffd06f35')+line('M50 0V21','#ffdb97',3)+dot(50,28,11,sun)+path('M32 29Q50 -5 68 29Z','#ef7657')+group(book('#fff6c5','#ffda88'),'translate(0 37) scale(1 .6)'));
+add('反白','ffdb53 ffbe25 ffa113',dot(50,50,36,ink)+group(P('#ffcc35'),'translate(13 13) scale(.74)'));
+add('斜线','fdfeff f7fbff e4edff',float(line('M28 29L14 50L28 71M72 29L86 50L72 71',ink,6)+line('M57 20L43 80','#fe5a3c',8)));
+add('绽放','fef7f1 f5e6ec e8d6ed',repeat(9,i=>rot(group(rect(40,12,20,38,10,['#ff344c','#ff8b30','#ffce24','#9bcb32','#18c8b0','#2386ff','#4945ff','#a038e3','#f741a0'][i]),'',.84),i*40))+dot(50,50,8));
+add('飞羽','65bcf7 4c6cdb 523caa',float(path('M24 71Q20 55 37 36L38 47L44 29Q59 15 80 17Q83 35 68 53L51 57L63 60Q47 77 24 71Z',ice)+path('M24 71L69 27L36 73Z','#86aeef')+line('M16 84L49 51',W,4)));
+// 76–80
+add('合页','67dbbf 149c97 026e78',float(rot(rect(22,14,57,72,6,ice)+rect(22,14,54,67,5,'#154556')+repeat(4,i=>line('M18 '+(25+i*15)+'h11','#ffdd99',4))+rect(39,25,27,17,2,paper)+line('M45 33H60','#97aaba',2),7)));
+add('旗语',coral,float(line('M24 20V81',W,5)+path('M32 21Q46 13 62 22L80 18V55Q67 65 53 58L32 58Z',paper)+group(P('#e34d42'),'translate(33 19) scale(.43)')));
+add('终端书',night,float(book('#475282','#34436c')+line('M25 39L38 50L25 61M59 61H75','#76ffe7',5)));
+add('链接','49e9db 0daac8 056b9b',float(rot(line('M39 65H27A15 15 0 0 1 27 35H39M61 35H73A15 15 0 0 1 73 65H61',W,7)+line('M34 50H66','#fff7b0',7),-42)));
+add('微雨','a0a4ed 727ace 364b9b',float(path('M25 58C8 58 7 34 26 32C31 12 59 11 65 34C91 28 95 58 72 58Z',ice)+repeat(3,i=>line('M'+(33+18*i)+' 67l-5 11','#84eafa',5))));
+// 81–85
+add('纸飞机',sky,float(path('M9 45L87 14L66 85L42 64L30 77L29 55Z',ice)+path('M29 55L87 14L42 64L30 77Z','#7ba7e6')+path('M35 58L87 14L66 85Z',W)));
+add('声波','4a3583 281e54 11142f',float(repeat(6,i=>rect(22+i*10,[23,17,17,18,22,29][i],7,[61,63,43,41,32,18][i],3.5,['#6fe5fb','#75cdf9','#8aabff','#a78dff','#d88bf7','#ff91d3'][i]))+rect(43,31,17,13,6,'#292058')));
+add('差异',night,rect(12,19,76,28,6,'#7e263d')+rect(12,53,76,28,6,'#0a6654')+line('M22 33H34M45 33H70','#ffadac',4)+line('M22 67H34M28 61V73M45 67H79','#99ffe0',4));
+add('无尽','ffbb83 f46d86 a241c4',float(line('M50 50C28 12 5 39 17 60Q29 79 50 50C72 12 95 39 83 60Q71 79 50 50Z',W,9)));
+add('栖枝','fffcdc f7e9b7 f3c488',line('M6 78L94 64','#634434',5)+path('M16 45Q33 57 44 39C50 13 77 16 79 41Q78 71 49 70Q29 70 16 45',blue)+path('M53 46Q45 72 12 64L38 47Z','#2a459c')+dot(67,34,4,ink)+path('M78 35L89 41L78 44Z','#e95529'));
+// 86–90
+add('页码',plum,float(rot(rect(20,16,56,68,6,ice)+rect(31,29,35,24,3,violet)+line('M32 64H49M32 71H45','#594393',3),-7)+dot(71,70,17,sun)+line('M67 65L72 61V79M67 79H77',ink,3)));
+add('展开','6d88ff 3652c2 182475',float(path('M21 23L42 34V83L21 72Z',ice)+path('M42 34L64 17L80 26V53L58 66L42 57Z',paper)+path('M42 34L58 42V66L42 57Z','#b5baed')+path('M58 42L80 26L64 17L42 34Z',W)));
+add('路径','ff9c57 e34a34 b12128',float(line('M17 54Q24 42 32 50T46 46M72 27L54 73',paper,7)+dot(79,73,5,W)));
+add('轨迹','353f57 182337 091322',float(repeat(3,i=>rot('<ellipse cx="50" cy="50" rx="38" ry="14" fill="none" stroke="'+['#65fff0','#9cafff','#53c9ff'][i]+'" stroke-width="3.5"/>',60*i))+dot(50,50,7,sun)));
+add('竹影','e3f4cd b5d99b 72b18c',dot(68,26,12,'#ff9456')+rot(repeat(4,i=>rect(30,i*28-8,8,26,2,'#215d4d'))+path('M35 46Q57 14 82 25Q61 43 35 46Q72 43 79 70Q49 61 35 46M36 72Q4 63 9 31Q17 53 36 72','#276f5c'),12));
+// 91–95
+add('双栏','e5eeff c3d3fc 93ade3',float(rect(12,20,76,60,7,W)+rect(18,26,20,48,3,blue)+line('M47 32H77M47 44H68M47 56H77M47 68H62','#667392',4)));
+add('墨滴',porcelain,float(path('M24 81V42C24 8 78 8 78 41C78 62 56 66 41 63V69ZM40 41A11 11 0 1 0 62 41A11 11 0 1 0 40 41',ink,'fill-rule="evenodd"')+dot(69,75,7,pink)));
+add('函数',indigo,float(path('M21 72Q25 66 29 73Q35 77 38 54L39 46H28L29 40H40C43 11 65 11 65 22Q63 30 56 23Q52 19 48 40H59L58 46H47C43 92 17 84 21 72Z')+line('M58 51L77 72M77 51L58 72','#ffda89',5)));
+add('磁场','d8ffed 91eacf 58c4b5',float(line('M17 50A33 33 0 0 1 83 50M28 50A22 22 0 0 1 72 50M39 50A11 11 0 0 1 61 50','#164653',6)+line('M17 60H39M61 60H83M28 70H72M39 80H61','#164653',6)));
+add('彗星',plum,repeat(3,i=>line('M'+(15+i*19)+' 92L96 '+(10+i*19),'#aea0ff44',2))+path('M-4 93L56 29L79 48L6 104Z',violet)+dot(66,39,18,paper)+spark(27,26,8)+spark(76,75,5)+dot(48,14,2));
+// 96–100
+add('藏书','497c74 164f50 0a343a',float(repeat(3,i=>group(rect(18,59,64,18,8,[sun,ice,pink][i])+rect(24,63,58,10,5,paper)+line('M80 62V74',['#dc8e3d','#97bedc','#db5679'][i],3),'translate('+(i===1?5:-3)+' '+(-i*19)+')'))+mark('#2b857e',56,45,11,20)));
+add('负形','fa739c ce2868 9f1942',float(path('M19 83V39Q19 14 46 14H55Q83 14 83 41Q83 67 56 67H48L62 53Q71 45 65 35Q56 22 43 33L33 43V70Z',paper)+dot(51,43,8,sun)));
+add('命令行','eff8f8 c8dbeb 9eb2cb',float(rect(12,20,76,60,9,ink)+rect(17,25,66,50,6,'#0a1c25')+line('M28 52Q28 58 35 58Q44 57 43 51Q43 45 35 45Q27 45 28 40Q28 34 36 34L42 36M35 29V64','#86fac3',3.2)+rect(53,53,20,6,2,'#94ffae')));
+add('拼图',night,float(rect(16,16,31,31,7,pink)+rect(53,16,31,31,16,sun)+path('M16 84V53H47Z',aqua)+path('M53 53H84V84Q53 84 53 53Z',violet)));
+add('北辰','0c6777 07354f 0b1a34',repeat(12,i=>dot(50+39*Math.sin(i*Math.PI/6),50+39*Math.cos(i*Math.PI/6),i%3?1.2:2,'#80d8e0'))+float(repeat(4,i=>rot(path('M50 15L59 41L50 50L41 41Z',i?ice:sun)+path('M50 15V50L41 41Z','#1b64aa45'),90*i)))+dot(50,50,6,sun));
+// Controls
+function symbol(d,size=18,fill='none'){
+  return '<svg width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="'+fill+'" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+d+'"/></svg>';
+}
+const heart=on=>symbol('M20.6 5.7C18.2 3.3 14.5 3.6 12 6.6C9.5 3.6 5.8 3.3 3.4 5.7C1.1 8 1.7 11.7 4 14.1L12 21L20 14.1C22.3 11.7 22.9 8 20.6 5.7Z',18,on?'currentColor':'none');
+const moon=symbol('M21 13A9 9 0 1 1 11 3A7.1 7.1 0 0 0 21 13Z',20);
+const daylight=symbol('M16 12A4 4 0 1 1 8 12A4 4 0 1 1 16 12M12 2V4M12 20V22M2 12H4M20 12H22M5 5L6.5 6.5M17.5 17.5L19 19M5 19L6.5 17.5M17.5 6.5L19 5',20);
+const storedKey='pareo.icons.v1';
+let saved=new Set(),dark=false;
+try {
+  const state=JSON.parse(localStorage.getItem(storedKey));
+  if(state){
+    saved=new Set(state.ids.filter(id=>designs.some(d=>d.id===id)));
+    dark=!!state.dark;
+  }
+} catch {}
+function persist(){
+  try {localStorage.setItem(storedKey,JSON.stringify({ids:[...saved],dark}))}
+  catch {notify('浏览器未允许本地存储，收藏仅本次有效')}
+}
+function applyTheme(){
+  document.documentElement.classList.toggle('dark',dark);
+  $('#theme').innerHTML=dark?daylight:moon;
+  $('#theme').title=dark?'切换浅色背景':'切换深色背景';
+  $('#theme').setAttribute('aria-label',$('#theme').title);
+}
+$('#theme').onclick=()=>{dark=!dark;applyTheme();persist()};
+applyTheme();
+const scale=$('#scale');
+$('#smaller').innerHTML=symbol('M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z',15);
+$('#larger').innerHTML=symbol('M3 3H21V21H3Z',18);
+function resize(){
+  const n=scale.valueAsNumber;
+  $('#grid').style.setProperty('--width',146+n*9+'px');
+  $('#grid').style.setProperty('--icon',68+n*10+'px');
+  scale.style.setProperty('--progress',n*10+'%');
+  $('#smaller').disabled=n===0;
+  $('#larger').disabled=n===10;
+}
+scale.oninput=resize;
+$('#smaller').onclick=()=>{scale.stepDown();resize()};
+$('#larger').onclick=()=>{scale.stepUp();resize()};
+const grid=$('#grid'), dialog=$('dialog'), shortlist=$('#shortlist');
+const finalists = [2,82,92];
+let filter=-1, onlySaved=false, current, visible=[], lastScroll=0;
+const label=d=>'#'+String(d.id).padStart(3,'0');
+function renderIcon(d,prefix,size=1024){
+  return '<svg xmlns="http://www.w3.org/2000/svg" class="art" width="'+size+'" height="'+size+'" viewBox="0 0 100 100" aria-hidden="true">'+d.content.replaceAll('@',prefix+'-')+'</svg>';
+}
+$('#filters').innerHTML=['全部',...categories].map((name,i)=>'<button data-index="'+i+'">'+name+(i?'':'<span>'+designs.length+'</span>')+'</button>').join('');
+$('#filters').insertAdjacentHTML('afterbegin','<button data-index="-1">入选<span>'+finalists.length+'</span></button>');
+shortlist.insertAdjacentHTML('afterbegin',heart(false));
+function updateCount(){
+  $('#shortlist b').textContent=saved.size;
+  shortlist.setAttribute('aria-label','我的收藏，'+saved.size+' 款');
+  shortlist.setAttribute('aria-pressed',onlySaved);
+  $('#copy').hidden=!saved.size;
+}
+function setHeart(button,d,withText=false){
+  const on=saved.has(d.id);
+  button.innerHTML=heart(on)+(withText?(on?'已收藏':'收藏'):'');
+  button.title=on?'取消收藏':'收藏';
+  button.setAttribute('aria-label',button.title+' '+label(d)+' '+d.name);
+  button.setAttribute('aria-pressed',on);
+}
+function sizeSamples(d,prefix){
+  return [16,32,48,64].map(n=>'<span class="num" style="--size:'+n+'px">'+renderIcon(d,prefix+n,n)+n+' px</span>').join('');
+}
+function render(){
+  const comparing=filter===-1&&!onlySaved;
+  grid.classList.toggle('compare',comparing);
+  $('.zoom').hidden=comparing;
+  visible=comparing?finalists.map(id=>designs[id-1]):designs.filter(d=>onlySaved?saved.has(d.id):!filter||d.category===categories[filter-1]);
+  $('.tools').hidden=onlySaved;
+  $('#savedBar').hidden=!onlySaved;
+  $('#empty').hidden=visible.length>0;
+  for(const b of $('#filters').children) b.setAttribute('aria-pressed',+b.dataset.index===filter);
+  updateCount();
+  grid.innerHTML=visible.map(d=>'<article class="card" data-id="'+d.id+'"><button class="open" aria-label="预览 '+label(d)+' '+d.name+'"><span class="stage">'+renderIcon(d,'tile'+d.id)+'</span><span class="caption"><span class="num">'+label(d)+'</span>'+d.name+'</span>'+(comparing?'<span class="sizes">'+sizeSamples(d,'sample'+d.id+'-')+'</span>':'')+'</button><button class="round love"></button></article>').join('');
+  visible.forEach((d,i)=>setHeart(grid.children[i].lastElementChild,d));
+}
+function browse(index){
+  onlySaved=false;
+  filter=index;
+  render();
+  window.scrollTo(0,0);
+}
+$('#filters').onclick=e=>{
+  const button=e.target.closest('button');
+  if(button) browse(+button.dataset.index);
+};
+$('.brand').onclick=$('#all').onclick=$('#empty button').onclick=()=>browse(0);
+shortlist.onclick=()=>{
+  if(!onlySaved) lastScroll=window.scrollY;
+  onlySaved=!onlySaved;
+  render();
+  window.scrollTo(0,onlySaved?0:lastScroll);
+};
+function toggle(d){
+  if(saved.has(d.id)) saved.delete(d.id);
+  else saved.add(d.id);
+  persist();
+  updateCount();
+  const button=grid.querySelector('[data-id="'+d.id+'"] .love');
+  if(button) setHeart(button,d);
+  if(dialog.open) setHeart($('#pick'),d,true);
+  else if(onlySaved) render();
+}
+grid.onclick=e=>{
+  const button=e.target.closest('button');
+  if(!button) return;
+  const d=designs[Number(button.parentElement.dataset.id)-1];
+  if(button.classList.contains('love')) toggle(d);
+  else preview(d);
+};
+$('#close').innerHTML=symbol('M6 6L18 18M6 18L18 6');
+$('#prev').innerHTML=symbol('M15 5L8 12L15 19',22);
+$('#next').innerHTML=symbol('M9 5L16 12L9 19',22);
+const filename=d=>'Pareo-'+label(d).slice(1)+'-'+d.name;
+function preview(d){
+  current=d;
+  $('#number').textContent=label(d);
+  $('#name').textContent=d.name;
+  $('#family').textContent=d.category;
+  $('#big .art')?.remove();
+  $('#next').insertAdjacentHTML('beforebegin',renderIcon(d,'preview'));
+  $('dialog .sizes').innerHTML=sizeSamples(d,'size');
+  $('#next').disabled=$('#prev').disabled=visible.length===1;
+  setHeart($('#pick'),d,true);
+  $('#svgFile').href='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(renderIcon(d,'pareo'));
+  $('#svgFile').download=filename(d)+'.svg';
+  if(!dialog.open) dialog.showModal();
+}
+function move(by){preview(visible[(visible.indexOf(current)+by+visible.length)%visible.length])}
+$('#next').onclick=()=>move(1);
+$('#prev').onclick=()=>move(-1);
+$('#close').onclick=()=>dialog.close();
+$('#pick').onclick=()=>toggle(current);
+dialog.onkeydown=e=>{
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+    e.preventDefault();
+    move(e.key==='ArrowLeft'?-1:1);
+  }
+};
+dialog.onclick=e=>{
+  if(e.target!==dialog) return;
+  const r=dialog.getBoundingClientRect();
+  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom) dialog.close();
+};
+dialog.onclose=()=>{
+  if(onlySaved) render();
+  const button=grid.querySelector('[data-id="'+current.id+'"] .open');
+  if(button){
+    button.focus({preventScroll:true});
+    const bounds=button.getBoundingClientRect();
+    if(bounds.top<$('header').offsetHeight||bounds.bottom>innerHeight) button.scrollIntoView({block:'center'});
+  }
+};
+$('#pngFile').title='导出 1024 × 1024 PNG';
+$('#pngFile').onclick=async()=>{
+  const img=new Image(), d=current;
+  img.src=$('#svgFile').href;
+  try{
+    await img.decode();
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=1024;
+    canvas.getContext('2d').drawImage(img,0,0,1024,1024);
+    const link=document.createElement('a');
+    link.download=filename(d)+'.png';
+    link.href=canvas.toDataURL('image/png');
+    link.click();
+  }catch{alert('PNG 导出失败，请下载 SVG。')}
+};
+let toastTimer;
+function notify(message){
+  const toast=$('#toast');
+  toast.textContent=message;
+  toast.hidden=false;
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>toast.hidden=true,2400);
+}
+$('#copy').onclick=async()=>{
+  const text=visible.map(label).join('、');
+  try{
+    await navigator.clipboard.writeText(text);
+    notify('已复制 '+visible.length+' 个编号');
+  }catch{
+    window.prompt('复制收藏编号',text);
+  }
+};
+render();
+</script>
+</body>
+</html>

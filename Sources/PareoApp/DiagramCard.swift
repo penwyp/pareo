@@ -7,7 +7,6 @@ struct DiagramContext {
     let model: ReaderModel
     let block: Block
     let title: String
-    let number: Int
     let focused: Bool
     let searchOptions: SearchOptions
     let currentHit: Int?
@@ -15,7 +14,7 @@ struct DiagramContext {
     @MainActor init(model: ReaderModel, block: Block) {
         self.model = model
         self.block = block
-        number = (model.diagrams.firstIndex { $0.id == block.id } ?? 0) + 1
+        let number = (model.diagrams.firstIndex { $0.id == block.id } ?? 0) + 1
         let heading = model.document?.headings.last { $0.line < block.line }?.text
         title = Self.caption(source: block.text, number: number, fallback: heading)
         focused = model.focusedDiagram?.id == block.id
@@ -67,7 +66,6 @@ struct DiagramCard: View {
     let onFocus: ((DiagramPresentation) -> Void)?
     private let usesDefault: Bool
     @Environment(\.diagramContext) private var context
-    @State private var hovered = false
     @State private var selected = false
     @FocusState private var focused: Bool
     @State private var keyboardFocus = false
@@ -112,10 +110,10 @@ struct DiagramCard: View {
     }
 
     private func content(_ options: DiagramOptions) -> some View {
-        let active = hovered || (context?.focused ?? (keyboardFocus || selected)) || state.showingNodes
+        let active = (context?.focused ?? (keyboardFocus || selected)) || state.showingNodes
         return DiagramViewport(source: source, state: state, query: query, fill: fill, paper: paper,
                                board: board, options: options, embeddedInPin: embeddedInPin,
-                               caption: title, active: active, onFocus: select, onExpand: expand) {
+                               active: active, onFocus: select, onExpand: expand) {
             floatingTools
         }
         .focusable()
@@ -144,7 +142,6 @@ struct DiagramCard: View {
             focused = true
             onFocus?(state)
         }
-        .onHover { hovered = $0 }
         .onAppear { if usesDefault { state.applyDefault(options.layout, reset: false) } }
         .contextMenu { actions }
         .accessibilityElement(children: .contain)
@@ -201,15 +198,12 @@ struct DiagramCard: View {
         .foregroundStyle(Color(nsColor: .labelColor))
         .frame(width: 160, height: 34)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
-        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(nsColor: .separatorColor)) }
         .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
         .padding(.top, 8).padding(.trailing, 10)
         .accessibilityElement(children: .contain).accessibilityIdentifier("diagram.controls")
     }
 }
 
-// A fixed viewport keeps the following paragraph stationary when a cache miss
-// resolves, and confines zoom, pan, fallback source and scroll bars to the block.
 struct DiagramViewport<Tools: View>: View {
     let source: String
     @ObservedObject var state: DiagramPresentation
@@ -219,7 +213,6 @@ struct DiagramViewport<Tools: View>: View {
     let board: NSPasteboard?
     let options: DiagramOptions
     var embeddedInPin = false
-    var caption: String?
     var active = false
     var onFocus: (() -> Void)?
     var onExpand: (() -> Void)?
@@ -239,41 +232,30 @@ struct DiagramViewport<Tools: View>: View {
                               automatic: state.automatic, palette: options.palette, paper: paper)
     }
 
-    static func estimatedHeight(_ source: String) -> CGFloat {
-        let lines = source.prefix(4096).split(maxSplits: 10, whereSeparator: \.isNewline).count
-        return min(280, max(180, 222 + CGFloat(lines - 5) * 12))
+    private func inlineHeight(_ result: DiagramResult?) -> CGFloat? {
+        guard !fill else { return nil }
+        guard let result else { return 64 }
+        guard let height = result.pageHeight else { return nil }
+        if state.showSource { return 240 }
+        // Use the same scale as the PDF canvas. The document owns vertical scrolling.
+        return ceil(height * state.scale)
     }
 
     var body: some View {
         let request = key
         let result = state.displayed(for: request)
-        let failed = result != nil && result?.data == nil
-        VStack(alignment: .leading, spacing: 8) {
-            Group {
-                if let result, failed {
-                    diagnostic(result)
-                } else if let result {
-                    canvas(result, request: request)
-                } else {
-                    placeholder
-                }
+        ZStack {
+            if let result {
+                if result.data == nil { diagnostic(result) }
+                else { canvas(result, request: request) }
+            } else {
+                placeholder
             }
-            .frame(height: fill || failed ? nil : Self.estimatedHeight(source))
-            .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil)
-            .overlay {
-                if active && !failed {
-                    RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor)
-                        .allowsHitTesting(false)
-                }
-            }
-            .overlay(alignment: .topTrailing) {
-                if active && !failed { tools() }
-            }
-            if let caption, !fill {
-                Text(result == nil ? "图 \(context?.number ?? 1) · 渲染未完成" : caption)
-                    .font(.system(size: 11)).foregroundStyle(paper.muted)
-                    .lineLimit(1).accessibilityIdentifier("diagram.title")
-            }
+        }
+        .frame(height: inlineHeight(result))
+        .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil)
+        .overlay(alignment: .topTrailing) {
+            if active && result?.data != nil { tools() }
         }
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
             guard size.width > 0, size.height > 0 else { return }
@@ -288,13 +270,8 @@ struct DiagramViewport<Tools: View>: View {
     }
 
     private var placeholder: some View {
-        paper.surface.clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay {
-                VStack(spacing: 12) {
-                    ProgressView().controlSize(.small)
-                    Text("正在绘制 Mermaid…").font(.system(size: 13)).foregroundStyle(paper.muted)
-                }
-            }
+        ProgressView("正在绘制 Mermaid…").controlSize(.small)
+            .foregroundStyle(paper.muted)
             .accessibilityElement(children: .combine).accessibilityIdentifier("diagram.loading")
     }
 
@@ -308,7 +285,6 @@ struct DiagramViewport<Tools: View>: View {
                            onDoubleClick: onExpand, embeddedInPin: embeddedInPin,
                            searchOptions: context?.searchOptions ?? .init(), currentHit: context?.currentHit,
                            paper: paper)
-                .clipShape(RoundedRectangle(cornerRadius: fill ? 6 : 7))
         }
     }
 
@@ -332,6 +308,8 @@ struct DiagramViewport<Tools: View>: View {
                         .help(result.diagnostics.joined(separator: "\n")).textSelection(.enabled)
                 }
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("diagram.diagnostic")
             paper.rule.frame(height: 1)
             sourceView
             HStack(spacing: 9) {
@@ -342,11 +320,8 @@ struct DiagramViewport<Tools: View>: View {
                     .background(paper.background, in: RoundedRectangle(cornerRadius: 6))
                     .accessibilityIdentifier("diagram.retry")
             }
-        }.padding(16).foregroundStyle(paper.ink)
+        }.foregroundStyle(paper.ink)
         .frame(minHeight: fill ? nil : 237, alignment: .topLeading)
-        .background(paper.surface, in: RoundedRectangle(cornerRadius: 7))
-        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(paper.rule) }
-        .accessibilityElement(children: .contain).accessibilityIdentifier("diagram.diagnostic")
     }
 }
 #endif

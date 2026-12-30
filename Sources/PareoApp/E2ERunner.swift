@@ -655,7 +655,7 @@ struct ScenarioHost: ViewModifier {
         try await wait("图形已就绪") { canvas()?.geometry != nil }
         guard let graph = canvas(), let block = model.diagrams.first else { throw Failure("未找到流程图") }
         let original = graph.convert(graph.visibleRect, to: nil)
-        // A click and keyboard focus reveal the same overlay as hover.
+        // Click or focus to reveal tools without changing the canvas geometry.
         graph.onDeselect?()
         try await wait("图内浮条") { element("diagram.expand") != nil }
         guard original == graph.convert(graph.visibleRect, to: nil) else { throw Failure("图内浮条移动了画布") }

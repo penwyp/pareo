@@ -2,6 +2,7 @@ import Foundation
 import PareoCore
 #if os(macOS)
 import Darwin
+import ImageIO
 import MermaidLayout
 import MermaidRender
 #else
@@ -107,13 +108,27 @@ func run() throws {
     var nativeGraphics:((String)->String?)? = nil
     #if os(macOS)
     if options.graphics && color && TerminalCapabilities.supportsKittyGraphics(.current()) {
+        let limit = min(columns, width())
+        var terminal = winsize()
+        _ = ioctl(STDOUT_FILENO, UInt(TIOCGWINSZ), &terminal)
+        let cellWidth = terminal.ws_xpixel > 0 && terminal.ws_col > 0
+            ? Double(terminal.ws_xpixel) / Double(terminal.ws_col) : 8
         nativeGraphics = { source in
             let review=Diagrams.review(source)
             guard !review.structuralLoss else{return nil}
-            let plan=Diagrams.layout(source,width:Double(columns*8),measure:MermaidRenderer.textMeasurer)
+            let plan=Diagrams.layout(source,width:Double(limit*8),measure:MermaidRenderer.textMeasurer)
             guard let png=MermaidRenderer.pngData(source:plan.source,theme:DiagramTheme(prefersDark:options.theme != .light)),
                   png.count<=16*1024*1024 else{return nil}
-            return KittyGraphics.encode(pngData:png)
+            var output = KittyGraphics.encode(pngData: png)
+            // A layout hint cannot constrain a wide authored image. Set Kitty's
+            // display columns on the first chunk only, preserving aspect ratio.
+            if let image = CGImageSourceCreateWithData(png as CFData, nil),
+               let info = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
+               let pixels = info[kCGImagePropertyPixelWidth] as? Int,
+               Double(pixels) > Double(limit) * cellWidth, let end = output.firstIndex(of: ";") {
+                output.insert(contentsOf: ",c=\(limit)", at: end)
+            }
+            return output
         }
     }
     #endif

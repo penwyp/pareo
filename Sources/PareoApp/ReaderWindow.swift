@@ -52,12 +52,6 @@ struct ReaderWindow: View {
             .navigationSubtitle(model.subtitle)
             .toolbar(model.isFocusMode ? .hidden : .automatic, for: .windowToolbar)
             .focusedSceneObject(model)
-            .onOpenURL { url in
-                guard url.isFileURL else { return }
-                if model.busy, model.pendingURL != url {
-                    model.coordinator.open([url], from: model, preserveCurrent: true)
-                } else { model.open(url) }
-            }
             .onChange(of: model.openURL) { _, _ in model.narrowDrawer = false }
             .onExitCommand {
                 guard NSApp.keyWindow?.sheetParent == nil,

@@ -206,8 +206,6 @@ struct DiagramDetail: View {
             Divider()
             DiagramViewport(source: source, state: detail, query: query, fill: true,
                             paper: paper, board: board, options: options) { EmptyView() }
-                .background(paper.background, in: RoundedRectangle(cornerRadius: 6))
-                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(paper.rule).allowsHitTesting(false) }
                 .contextMenu {
                     Button("复制源码") { detail.copy(source, to: board) }
                     Button("重新绘制", action: detail.retry)

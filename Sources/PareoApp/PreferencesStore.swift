@@ -126,7 +126,7 @@ struct LegacyDiagramDefaults: DynamicProperty {
 
         diagramPalette = choice(.diagramPalette, .auto)
         diagramLayout = choice(.diagramLayout, .auto)
-        diagramFit = choice(.diagramFit, .protectLabels)
+        diagramFit = choice(.diagramFit, .fitContainer)
         diagramWindowPosition = choice(.diagramWindowPosition, .rememberPosition)
 
         allowEditing = read(.allowEditing, true)

@@ -554,6 +554,7 @@ struct AppE2ETests {
         """ + Self.tail
         try f.write("guide.md", source)
         model.preferences.diagramLayout = .author
+        model.preferences.diagramFit = .protectLabels
         try await f.open()
         model.beginSearch()
         let editor = try await f.input("search.input", text: "needle")
@@ -718,6 +719,7 @@ struct AppE2ETests {
         detail.zoom(0.75)
         detail.setExpanded(true)
         #expect(presentation.widthBucket != detail.widthBucket && presentation.scale == 1 && !presentation.expanded)
+        presentation.actualSize()
         f.mount(DiagramCard(source: Self.chain, state: presentation, board: f.board))
         try await Self.wait("作者方向") { (canvas()?.pageSize.width ?? 0) > 760 }
         let long = try #require(canvas())
