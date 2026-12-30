@@ -1,5 +1,7 @@
 import Foundation
 import Markdown
+import cmark_gfm
+import cmark_gfm_extensions
 #if canImport(CoreFoundation)
 import CoreFoundation
 #endif
@@ -105,12 +107,44 @@ public enum Reader {
         var builder = Builder()
         switch kind {
         case .markdown:
-            let root = Document(parsing: text)
-            for child in root.children { builder.visit(child) }
+            if text.utf8.count >= 256 * 1024, let direct = directMarkdown(text) {
+                builder = direct
+            } else {
+                let root = Document(parsing: text)
+                for child in root.children { builder.visit(child) }
+            }
         case .plain: builder.append(.plain, line: 1, runs: [Run(text)], chunk: true)
         case .diagram: builder.append(.diagram, line: 1, runs: [Run(text)], info: "mermaid")
         }
         return ReadingDocument(url: url, kind: kind, byteCount: byteCount ?? text.utf8.count, blocks: builder.blocks)
+    }
+    // Both paths use the same pinned GFM parser, options and Builder. The
+    // direct path avoids copying hundreds of thousands of cmark nodes into
+    // the Swift Markdown tree before extracting identical reading blocks.
+    static func markdownBlocks(_ text: String, direct: Bool) -> [Block]? {
+        if direct { return directMarkdown(text)?.blocks }
+        var b=Builder()
+        for child in Document(parsing:text).children { b.visit(child) }
+        return b.blocks
+    }
+    private static func directMarkdown(_ text: String) -> Builder? {
+        cmark_gfm_core_extensions_ensure_registered()
+        guard let parser=cmark_parser_new(CMARK_OPT_TABLE_SPANS | CMARK_OPT_SMART | CMARK_OPT_SOURCEPOS) else { return nil }
+        defer { cmark_parser_free(parser) }
+        for name in ["table","strikethrough","tasklist"] {
+            guard let ext=cmark_find_syntax_extension(name) else { return nil }
+            cmark_parser_attach_syntax_extension(parser,ext)
+        }
+        cmark_parser_feed(parser,text,text.utf8.count)
+        guard let document=cmark_parser_finish(parser) else { return nil }
+        defer { cmark_node_free(document) }
+        var builder=Builder()
+        var child=cmark_node_first_child(document)
+        while let node=child {
+            guard builder.visitCmark(node) else { return nil }
+            child=cmark_node_next(node)
+        }
+        return builder
     }
     public static func localImage(_ path: String, relativeTo document: URL?) -> URL? {
         guard let document, document.isFileURL, !path.isEmpty,
@@ -129,6 +163,15 @@ private struct Builder {
     var occurrences: [UInt64: Int] = [:]
     mutating func append(_ kind: Block.Kind, line: Int, runs: [Run] = [], level: Int = 0, info: String = "", rows: [[[Run]]] = [], chunk: Bool = false, continuesPrevious: Bool = false) {
         if chunk {
+            // For short runs, UTF-8 byte count is a safe upper bound on
+            // grapheme count: no slicing, recounting or String copies needed.
+            if runs.reduce(0, { $0 + $1.text.utf8.count }) <= 12_000 {
+                let nonempty = runs.filter { !$0.text.isEmpty }
+                if !nonempty.isEmpty {
+                    append(kind,line:line,runs:nonempty,level:level,info:info,continuesPrevious:continuesPrevious)
+                }
+                return
+            }
             var current: [Run] = []; var length = 0; var row = line; var continuation = false
             for run in runs {
                 var rest = run.text[...]
@@ -212,5 +255,128 @@ private struct Builder {
         default: break
         }
         return node.children.flatMap { Self.inline($0, style: style, link: link) }
+    }
+}
+
+// cmark AST traversal for large documents. Unsupported extension nodes or
+// excessive nesting reject the *entire* fast-path result; the original
+// Swift Markdown path remains authoritative, including its fallback blocks.
+private extension Builder {
+    typealias CNode = UnsafeMutablePointer<cmark_node>
+    static func literal(_ node:CNode)->String {
+        cmark_node_get_literal(node).map{String(cString:$0)} ?? ""
+    }
+    static func name(_ node:CNode)->String {
+        String(cString:cmark_node_get_type_string(node))
+    }
+    static func url(_ node:CNode)->String? {
+        guard let pointer=cmark_node_get_url(node) else{return nil}
+        let value=String(cString:pointer)
+        return value.isEmpty ? nil:value
+    }
+    static func line(_ node:CNode)->Int {
+        let row=Int(cmark_node_get_start_line(node))
+        return row>0 && cmark_node_get_start_column(node)>0 && cmark_node_get_end_line(node)>0 && cmark_node_get_end_column(node)+1>0 ? row:1
+    }
+    static func inlineCmark(_ node:CNode)->[Run]? {
+        var runs:[Run]=[]
+        guard appendInline(node,style:[],link:nil,depth:0,to:&runs,isContainer:true) else{return nil}
+        return runs
+    }
+    static func appendInline(_ node:CNode,style:TextStyle,link:String?,depth:Int,to runs:inout [Run],isContainer:Bool=false)->Bool {
+        guard depth<=128 else{return false}
+        var style=style,link=link
+        if !isContainer {
+            switch cmark_node_get_type(node) {
+            case CMARK_NODE_TEXT,CMARK_NODE_HTML_INLINE: runs.append(Run(literal(node),style:style,link:link));return true
+            case CMARK_NODE_CODE: runs.append(Run(literal(node),style:style.union(.code),link:link));return true
+            case CMARK_NODE_SOFTBREAK: runs.append(Run(" ",style:style,link:link));return true
+            case CMARK_NODE_LINEBREAK: runs.append(Run("\n",style:style,link:link));return true
+            case CMARK_NODE_STRONG: style.insert(.bold)
+            case CMARK_NODE_EMPH: style.insert(.italic)
+            case CMARK_NODE_LINK,CMARK_NODE_IMAGE: link=url(node)
+            default:
+                guard name(node)=="strikethrough" else{return false}
+                style.insert(.strike)
+            }
+        } else if cmark_node_get_type(node)==CMARK_NODE_IMAGE {
+            link=url(node)
+        }
+        var current=cmark_node_first_child(node)
+        while let child=current {
+            guard appendInline(child,style:style,link:link,depth:depth+1,to:&runs) else{return false}
+            current=cmark_node_next(child)
+        }
+        return true
+    }
+    mutating func visitCmark(_ node:CNode,depth:Int=0,quote:Bool=false)->Bool {
+        guard depth<=64 else{return false}
+        let line=Self.line(node)
+        switch cmark_node_get_type(node) {
+        case CMARK_NODE_HEADING:
+            guard let runs=Self.inlineCmark(node) else{return false}
+            append(.heading,line:line,runs:runs,level:Int(cmark_node_get_heading_level(node)))
+        case CMARK_NODE_PARAGRAPH:
+            if let first=cmark_node_first_child(node),cmark_node_next(first)==nil,cmark_node_get_type(first)==CMARK_NODE_IMAGE {
+                guard let runs=Self.inlineCmark(first) else{return false}
+                append(.image,line:line,runs:runs,info:Self.url(first) ?? "")
+            } else {
+                guard let runs=Self.inlineCmark(node) else{return false}
+                append(quote ? .quote:.prose,line:line,runs:runs,level:depth,chunk:true)
+            }
+        case CMARK_NODE_CODE_BLOCK:
+            let language=cmark_node_get_fence_info(node).map{String(cString:$0).lowercased()} ?? ""
+            append(language=="mermaid" ? .diagram:.code,line:line,runs:[Run(Self.literal(node))],info:language,chunk:language != "mermaid")
+        case CMARK_NODE_THEMATIC_BREAK: append(.rule,line:line)
+        case CMARK_NODE_HTML_BLOCK: append(.html,line:line,runs:[Run(Self.literal(node))],chunk:true)
+        case CMARK_NODE_BLOCK_QUOTE:
+            var child=cmark_node_first_child(node)
+            while let item=child {
+                guard visitCmark(item,depth:depth+1,quote:true) else{return false}
+                child=cmark_node_next(item)
+            }
+        case CMARK_NODE_LIST:
+            let ordered=cmark_node_get_list_type(node)==CMARK_ORDERED_LIST
+            var offset=Int(cmark_node_get_list_start(node))
+            var child=cmark_node_first_child(node)
+            while let item=child {
+                guard visitCmarkItem(item,marker:ordered ? "\(offset). ":"• ",depth:depth,quote:quote) else{return false}
+                offset+=1;child=cmark_node_next(item)
+            }
+        default:
+            guard Self.name(node)=="table" else{return false}
+            var rows:[[[Run]]]=[]
+            var nextRow=cmark_node_first_child(node)
+            while let row=nextRow {
+                let type=Self.name(row)
+                guard type=="table_header" || type=="table_row" else{return false}
+                var cells:[[Run]]=[]
+                var nextCell=cmark_node_first_child(row)
+                while let cell=nextCell {
+                    guard Self.name(cell)=="table_cell",let runs=Self.inlineCmark(cell) else{return false}
+                    cells.append(runs);nextCell=cmark_node_next(cell)
+                }
+                rows.append(cells);nextRow=cmark_node_next(row)
+            }
+            guard !rows.isEmpty else{return false}
+            append(.table,line:line,rows:rows)
+        }
+        return true
+    }
+    mutating func visitCmarkItem(_ item:CNode,marker:String,depth:Int,quote:Bool)->Bool {
+        var prefix=marker
+        let type=Self.name(item)
+        if type=="tasklist" {prefix+=cmark_gfm_extensions_get_tasklist_item_checked(item) ? "☑ ":"☐ "}
+        else if type != "item" {return false}
+        var first=true,child=cmark_node_first_child(item)
+        while let node=child {
+            if first,cmark_node_get_type(node)==CMARK_NODE_PARAGRAPH {
+                guard let runs=Self.inlineCmark(node) else{return false}
+                append(.list,line:Self.line(node),runs:[Run(prefix)]+runs,level:depth,chunk:true)
+            } else if !visitCmark(node,depth:depth+1,quote:quote) {return false}
+            first=false;child=cmark_node_next(node)
+        }
+        if first {append(.list,line:Self.line(item),runs:[Run(prefix)],level:depth)}
+        return true
     }
 }

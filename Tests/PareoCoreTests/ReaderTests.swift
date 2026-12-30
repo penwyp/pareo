@@ -267,3 +267,72 @@ struct DiagramCorpusTests {
         #expect(TerminalRenderer.render(doc,width:100).contains(TerminalRenderer.safe(source)))
     }
 }
+
+struct DirectMarkdownTests {
+    static let fragments = [
+        "# Heading\n\nParagraph **bold** and *italics*, ~~struck~~ with `inline`.\n",
+        "## Heading &amp; \"smart\"\n\n[ref][id] ![alt](foo.png)\n\n[id]: https://example.com \"title\"\n",
+        "> quoted\n>\n> 1. **first**\n>    - nested\n> 2. second\n",
+        "- [x] done\n- [ ] pending\n\n7. item\n8. next\n",
+        "| A | B |\n|---|---:|\n| **1** | `2` |\n| short |\n",
+        "~~~swift extra\nlet x = 1\n~~~\n\n----\n\n<div>literal</div>\n",
+        "```mermaid\nflowchart TD\nA --> B\n```\n\n![single](image.png)\n",
+        "First line  \nSecond line\nthird line\n\n[empty]() <https://example.com> <i>html</i>\n",
+        "Setext\n======\n\nA -- B -- \"quote\" &copy; \\*not emphasis\\*\n",
+        "## malformed\n\n```text\nunclosed fence\n"
+    ]
+    @Test(arguments:fragments, ReaderTests.words)
+    func directParity(fragment:String,word:String) throws {
+        let input="# \(word)\n\n"+fragment+"\n\n"+word
+        let direct=try #require(Reader.markdownBlocks(input,direct:true))
+        let reference=try #require(Reader.markdownBlocks(input,direct:false))
+        #expect(direct==reference)
+    }
+    @Test(arguments:["a","文","👩🏽‍💻","e\u{301}"])
+    func chunkParity(grapheme:String) throws {
+        let input="# Large\n\n**"+String(repeating:grapheme,count:24_001)+"** end"
+        let direct=try #require(Reader.markdownBlocks(input,direct:true))
+        #expect(direct==Reader.markdownBlocks(input,direct:false))
+        #expect(direct.dropFirst().map(\.text).joined()==String(repeating:grapheme,count:24_001)+" end")
+    }
+    @Test func thresholdParity() throws {
+        let section="# Section\n\n中文 *em* **bold** and `code`.\n\n- [x] task\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n"
+        let source=String(repeating:section,count:4000)
+        let reference=try #require(Reader.markdownBlocks(source,direct:false))
+        #expect(source.utf8.count>256*1024)
+        #expect(Reader.parse(source).blocks==reference)
+    }
+    @Test func tenMiBManyShortRichParagraphs() throws {
+        let paragraph="中文与 ASCII 文本，阅读体验。 This is a paragraph of ordinary text with **bold** and `code`.\n\n"
+        let header="# Long document\n\n"
+        let n=(10*1024*1024-header.utf8.count)/paragraph.utf8.count
+        let source=header+String(repeating:paragraph,count:n)
+        let actual=Reader.parse(source)
+        #expect(actual.byteCount==source.utf8.count)
+        #expect(actual.blocks.count==n+1)
+        #expect(Set(actual.blocks.map(\.id)).count==n+1)
+        let expected=try #require(Reader.markdownBlocks(header+paragraph,direct:false)?.last)
+        for i in [1,n/2,n] {
+            #expect(actual.blocks[i].runs==expected.runs)
+            #expect(actual.blocks[i].line==3+2*(i-1))
+        }
+    }
+}
+
+struct TerminalFastPathTests {
+    @Test func allControlScalars() {
+        let source=String(String.UnicodeScalarView((0...255).compactMap(UnicodeScalar.init)))
+        let expected=String(String.UnicodeScalarView(source.unicodeScalars.filter{
+            $0=="\n" || $0=="\t" || ($0.value>=32 && !(127...159).contains($0.value))
+        }))
+        #expect(TerminalRenderer.safe(source)==expected)
+        #expect(TerminalRenderer.safe("中文，。Ａ café 🧠")==("中文，。Ａ café 🧠"))
+    }
+    @Test(arguments:["，","。","！","（","）","《","》","Ａ","　","文"])
+    func widePunctuation(word:String) {
+        let source=String(repeating:word,count:17)
+        let rendered=TerminalRenderer.wrap(source,width:10)
+        #expect(rendered.split(separator:"\n").map(\.count)==[5,5,5,2])
+        #expect(rendered.replacingOccurrences(of:"\n",with:"")==source)
+    }
+}

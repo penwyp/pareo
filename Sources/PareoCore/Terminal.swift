@@ -59,8 +59,17 @@ public struct TerminalOptions: Sendable {
 public enum TerminalRenderer {
     // Do not emit control sequences supplied by a document (including OSC hyperlinks).
     public static func safe(_ string: String) -> String {
-        if string.utf8.allSatisfy({ $0 == 10 || $0 == 9 || (32...126).contains($0) }) { return string }
-        if string.unicodeScalars.allSatisfy({ $0 == "\n" || $0 == "\t" || ($0.value >= 32 && !(127...159).contains($0.value)) }) { return string }
+        // Valid Swift UTF-8 encodes C1 control scalars only as C2 80..9F.
+        // Scan bytes first; the scalar filter remains the exact fall-back.
+        var prior:UInt8=0
+        var valid=true
+        for byte in string.utf8 {
+            if (byte<32 && byte != 9 && byte != 10) || byte==127 || (prior==0xC2 && (0x80...0x9F).contains(byte)) {
+                valid=false;break
+            }
+            prior=byte
+        }
+        if valid { return string }
         return String(String.UnicodeScalarView(string.unicodeScalars.filter { s in
             s == "\n" || s == "\t" || (s.value >= 32 && !(127...159).contains(s.value))
         }))
@@ -125,6 +134,7 @@ public enum TerminalRenderer {
             var cp=UInt32(byte & (n==2 ? 0x1F : n==3 ? 0x0F : 0x07))
             for j in 1..<n {cp=(cp<<6)|UInt32(input[i+j]&0x3F)}
             let wide=(0x3400...0x9FFF).contains(cp)||(0x3041...0x3096).contains(cp)||(0x30A1...0x30FA).contains(cp) ||
+                (0x3000...0x3003).contains(cp)||(0x3008...0x3011).contains(cp)||(0x3014...0x301F).contains(cp)||(0xFF01...0xFF5E).contains(cp) ||
                 (0xAC00...0xD7A3).contains(cp)||(0xF900...0xFAFF).contains(cp)||(0x20000...0x3FFFF).contains(cp) ||
                 ((0x1F300...0x1FAFF).contains(cp) && !(0x1F3FB...0x1F3FF).contains(cp))
             guard wide else{return nil}
@@ -135,6 +145,7 @@ public enum TerminalRenderer {
     }
     public static func render(_ doc: ReadingDocument, width: Int, color: Bool = false, theme: TerminalOptions.Theme = .auto, diagramRenderer: ((String) -> String?)? = nil) -> String {
         var output = ""
+        output.reserveCapacity(min(doc.byteCount,16*1024*1024))
         for b in doc.blocks {
             if !output.isEmpty && !b.continuesPrevious { output += "\n\n" }
             let t = safe(b.text); let prefix = String(repeating: " ", count: min(b.level * 2, 24))
