@@ -206,10 +206,11 @@ public extension Reader {
                                 beforeReplace: () throws -> Void = {}) throws {
         guard url.isFileURL else { throw DocumentError.notRegularFile }
         let target = url.resolvingSymlinksInPath()
-        var template = target.deletingLastPathComponent().appendingPathComponent(".pareo.XXXXXX").path.utf8CString
-        let fd = template.withUnsafeMutableBufferPointer { mkstemp($0.baseAddress!) }
+        let temporary = target.deletingLastPathComponent().appendingPathComponent(".pareo.\(UUID().uuidString)").path
+        // Let the kernel apply umask for new files without changing the process-wide mask.
+        let mode: mode_t = posixPermissions == nil ? 0o666 : 0o600
+        let fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        let temporary = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
         defer { unlink(temporary) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         try handle.write(contentsOf: data)

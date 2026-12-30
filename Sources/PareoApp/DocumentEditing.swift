@@ -15,6 +15,7 @@ enum ConflictChoice { case reload, copy, keep }
     func confirmChanges(_ completion: @escaping (Bool) -> Void) {
         guard !isComposing, editPrompt == nil else {
             if isComposing { showToast("请先完成输入法选字", icon: "keyboard") }
+            else { showToast("请先处理当前弹窗", icon: "exclamationmark.circle") }
             completion(false)
             return
         }
@@ -135,8 +136,9 @@ enum ConflictChoice { case reload, copy, keep }
         }
         let replacing = reason == nil
         let expected = replacing ? loadedStamp : FileStamp(url)
-        let data = encoded ?? Data(sourceText.utf8)
-        let metadata = encoded == nil ? SourceDocument(text: sourceText) : sourceMetadata
+        var metadata = encoded == nil ? SourceDocument(text: sourceText) : sourceMetadata
+        metadata.text = encoded == nil ? metadata.normalizedText : metadata.restoringLineEndings(sourceText) ?? sourceText
+        let data = encoded ?? Data(metadata.text.utf8)
         do {
             let attributes = try? FileManager.default.attributesOfItem(atPath: canonical.url.path)
             let permissions = attributes?[.posixPermissions] as? Int
@@ -158,12 +160,11 @@ enum ConflictChoice { case reload, copy, keep }
         canonical.buffer = self
         loadedStamp = FileStamp(url)
         sourceMetadata = metadata
-        sourceMetadata.text = metadata.restoringLineEndings(sourceText) ?? sourceText
         sourceMetadata.byteCount = data.count
         if let attrs = try? FileManager.default.attributesOfItem(atPath: canonical.url.path) {
             sourceMetadata.posixPermissions = attrs[.posixPermissions] as? Int
         }
-        savedText = sourceText
+        savedText = encoded == nil ? metadata.text : sourceText
         isDirty = false
         externalConflict = false
         pendingConflictPresentation = false
@@ -172,7 +173,8 @@ enum ConflictChoice { case reload, copy, keep }
             window?.representedURL = url
             recents.add(url, anchor: anchor, line: sourceLine)
             defaults.removeObject(forKey: "pareo.closedLastDocument")
-            schedulePreview()
+            if sourceText != savedText { sourceChanged(savedText) }
+            else { schedulePreview() }
         }
         showToast("已保存")
         return true
@@ -226,7 +228,7 @@ enum ConflictChoice { case reload, copy, keep }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if approved || model == nil || (model?.isDirty == false && model?.isComposing == false) {
+        if approved || model == nil || (model?.isDirty == false && model?.isComposing == false && model?.editPrompt == nil) {
             return original?.windowShouldClose?(sender) ?? true
         }
         model?.confirmChanges { [weak self, weak sender] proceed in
@@ -243,7 +245,7 @@ enum ConflictChoice { case reload, copy, keep }
     weak var coordinator: SessionCoordinator?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let coordinator, coordinator.openSessions.contains(where: { $0.isDirty || $0.isComposing }) else {
+        guard let coordinator, coordinator.openSessions.contains(where: { $0.isDirty || $0.isComposing || $0.editPrompt != nil }) else {
             return .terminateNow
         }
         Task { @MainActor in

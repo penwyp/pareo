@@ -201,9 +201,11 @@ struct ScenarioHost: ViewModifier {
     private static func capture(_ window: NSWindow, to url: URL) throws -> Sample {
         guard let view = window.contentView, view.window === window else { throw Failure("未挂载阅读窗口") }
         view.layoutSubtreeIfNeeded()
-        guard let image = view.bitmapImageRepForCachingDisplay(in: view.bounds), image.pixelsWide > 300,
-              image.pixelsHigh > 200 else { throw Failure("无法创建窗口位图 · \(view.bounds)") }
-        view.cacheDisplay(in: view.bounds, to: image)
+        let layout = window.contentLayoutRect
+        let rect = view.convert(layout, from: nil)
+        guard let image = view.bitmapImageRepForCachingDisplay(in: rect), image.pixelsWide > 300,
+              image.pixelsHigh > 200 else { throw Failure("无法创建窗口位图 · \(rect)") }
+        view.cacheDisplay(in: rect, to: image)
         // Sheets are separate AppKit windows and are absent from the parent
         // view bitmap. Capture the mounted sheet at its actual screen position.
         if let sheet = editSheet(in: window), let content = sheet.contentView {
@@ -213,11 +215,11 @@ struct ScenarioHost: ViewModifier {
             content.cacheDisplay(in: content.bounds, to: layer)
             var frame = window.convertFromScreen(sheet.convertToScreen(content.convert(content.bounds, to: nil)))
             if window.attachedSheet == nil {
-                frame.origin = CGPoint(x: (view.bounds.width - frame.width) / 2, y: view.bounds.height - frame.height)
+                frame.origin = CGPoint(x: layout.midX - frame.width / 2, y: layout.maxY - frame.height)
             }
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = context
-            layer.draw(in: frame)
+            layer.draw(in: frame.offsetBy(dx: -layout.minX, dy: -layout.minY))
             NSGraphicsContext.restoreGraphicsState()
         }
         var digest: UInt64 = 14695981039346656037
@@ -290,12 +292,30 @@ struct ScenarioHost: ViewModifier {
             editor.insertText(text, replacementRange: editor.selectedRange())
             return editor
         }
+        func resize(_ width: CGFloat, _ height: CGFloat) async throws {
+            let size = CGSize(width: width, height: height)
+            captureSize.value = size
+            window.setContentSize(size)
+            try await Task.sleep(for: .milliseconds(220))
+            // Some full-size content views count the unified toolbar in the requested height.
+            if window.styleMask.contains(.fullSizeContentView), let view = window.contentView,
+               window.contentLayoutRect.height < height, view.bounds.height >= height {
+                var frame = window.frame
+                frame.size.height += height - window.contentLayoutRect.height
+                window.setFrame(frame, display: true)
+                try await Task.sleep(for: .milliseconds(220))
+            }
+            guard window.contentLayoutRect.size == size else {
+                throw Failure("窗口内容尺寸不符，期望 \(size)，实际 \(window.contentLayoutRect.size)")
+            }
+        }
         func writeReport() throws { try JSONEncoder().encode(result).write(to: report, options: .atomic) }
         do {
             let config = try JSONDecoder().decode(Scenario.self, from: Data(contentsOf: scenario))
             let main = URL(fileURLWithPath: config.main).standardizedFileURL
             try FileManager.default.createDirectory(at: screenshots, withIntermediateDirectories: true)
             try await Task.sleep(for: .milliseconds(200))
+            try await resize(1280, 840)
             if config.waveC == true {
                 try await waveC(main: main, window: window, model: model, loaded: loaded, press: press,
                                 input: typeText) { name, viewer in
@@ -304,10 +324,11 @@ struct ScenarioHost: ViewModifier {
                 }
             } else if config.waveB == true {
                 try await waveB(main: main, window: window, model: model, loaded: loaded, press: press,
-                                input: typeText) { name, viewer in
+                                input: typeText, resize: resize) { name, viewer in
                     passed(name)
                     try await shot(name, viewer: viewer, atlas: true)
                 }
+                try await resize(1280, 840)
             } else if config.launchOnly == true {
                 passed("启动文件参数")
                 try await wait("启动文件") { model.openURL != nil || model.error != nil }
@@ -582,6 +603,7 @@ struct ScenarioHost: ViewModifier {
     private static func waveB(main: URL, window: NSWindow, model: ReaderModel,
                               loaded: (URL) async throws -> Void, press: (String) async throws -> Void,
                               input: (String, String) async throws -> NSTextView,
+                              resize: (CGFloat, CGFloat) async throws -> Void,
                               capture: (String, NSWindow?) async throws -> Void) async throws {
         func view<T: NSView>(_ type: T.Type, in root: NSView?) -> T? {
             guard let root else { return nil }
@@ -593,21 +615,11 @@ struct ScenarioHost: ViewModifier {
         }
         func canvas() -> DiagramCanvasView? { view(DiagramCanvasView.self, in: window.contentView) }
         func element(_ id: String) -> AnyObject? { ReaderAccessibility.element(id, in: window) }
-        func resize(_ width: CGFloat, _ height: CGFloat) async throws {
-            let size = CGSize(width: width, height: height)
-            captureSize.value = size
-            window.setContentSize(size)
-            try await Task.sleep(for: .milliseconds(220))
-            guard let actual = window.contentView?.bounds.size, actual == size else {
-                throw Failure("窗口内容尺寸不符，期望 \(size)，实际 \(String(describing: window.contentView?.bounds.size))")
-            }
-        }
         func open(_ filename: String) async throws {
             let file = main.deletingLastPathComponent().appendingPathComponent(filename)
             model.open(file)
             try await loaded(file)
         }
-        try await resize(1280, 840)
         await renderGate.hold(true)
         model.open(main)
         try await loaded(main)

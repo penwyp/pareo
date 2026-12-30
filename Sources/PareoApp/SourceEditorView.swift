@@ -144,7 +144,7 @@ struct SourceEditorView: NSViewRepresentable {
         }
     }
 
-    private func target(_ range: NSRange, in layout: NSTextLayoutManager) -> NSTextRange? {
+    fileprivate func target(_ range: NSRange, in layout: NSTextLayoutManager) -> NSTextRange? {
         guard range.length > 0, NSMaxRange(range) <= textStorage?.length ?? 0,
               let start = layout.location(layout.documentRange.location, offsetBy: range.location),
               let end = layout.location(start, offsetBy: range.length) else { return nil }
@@ -175,8 +175,8 @@ struct SourceEditorView: NSViewRepresentable {
         }
     }
 
-    private func style(_ fragment: NSTextLayoutFragment, using layout: NSTextLayoutManager) {
-        guard let pane, let model = pane.model, let text = textStorage?.mutableString else { return }
+    fileprivate func style(_ fragment: NSTextLayoutFragment, using layout: NSTextLayoutManager) {
+        guard !isComposing, let pane, let model = pane.model, let text = textStorage?.mutableString else { return }
         let segment = fragment.rangeInElement
         let offset = layout.offset(from: layout.documentRange.location, to: segment.location)
         let length = layout.offset(from: segment.location, to: segment.endLocation)
@@ -293,6 +293,10 @@ struct SourceEditorView: NSViewRepresentable {
         textView.textContainer?.widthTracksTextView = false
         textView.delegate = self
         textView.pane = self
+        // TextKit can invalidate a visible fragment without changing its physical line number.
+        textView.textLayoutManager?.renderingAttributesValidator = { [weak textView] layout, fragment in
+            textView?.style(fragment, using: layout)
+        }
         scroll.documentView = textView
         gutter.pane = self
         gutter.setAccessibilityIdentifier("source.gutter")
@@ -423,10 +427,15 @@ struct SourceEditorView: NSViewRepresentable {
             needsLayout = true
         }
         let next = model.search ? model.searchRequest : nil
-        if restyle || request != next || match != model.plainMatch {
+        let highlightsChanged = request != next || match != model.plainMatch
+        if restyle || highlightsChanged {
             request = next
             match = model.plainMatch
             textView.resetHighlights()
+        }
+        if !restyle, window != nil, !scroll.contentView.bounds.isEmpty, pendingTarget != nil || highlightsChanged {
+            revealPendingTarget(lines: model.sourceLines)
+            textView.paint(textView.visibleRows())
         }
         scheduleLayout()
     }
@@ -478,18 +487,15 @@ struct SourceEditorView: NSViewRepresentable {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             scheduled = false
-            guard let model, window != nil, !bounds.isEmpty, !isComposing, sourceID == model.sourceID else { return }
+            guard let model, window != nil, !scroll.contentView.bounds.isEmpty, !isComposing,
+                  sourceID == model.sourceID, targetID == model.sourceTarget?.id else { return }
             applying = true
             defer { applying = false }
             if needsFocus, !model.search, !model.showGoToLine, !model.commandPalette {
                 needsFocus = false
                 window?.makeFirstResponder(textView)
             }
-            if let target = pendingTarget {
-                pendingTarget = nil
-                userScroll = false
-                reveal(target, lines: model.sourceLines)
-            }
+            revealPendingTarget(lines: model.sourceLines)
             let rows = textView.visibleRows()
             textView.paint(rows)
             if !wrap, let width = rows.map(\.frame.width).max(), width > widest {
@@ -504,25 +510,42 @@ struct SourceEditorView: NSViewRepresentable {
         }
     }
 
-    private func reveal(_ target: PlainTextTarget, lines: SourceLineIndex) {
+    private func revealPendingTarget(lines: SourceLineIndex) {
+        guard let target = pendingTarget else { return }
+        userScroll = false
+        if reveal(target, lines: lines), pendingTarget?.id == target.id {
+            pendingTarget = nil
+        }
+    }
+
+    private func reveal(_ target: PlainTextTarget, lines: SourceLineIndex) -> Bool {
         let offset = target.range?.location ?? lines.offset(for: target.line)
         guard let length = textView.textStorage?.length, (0...length).contains(offset),
               let layout = textView.textLayoutManager,
-              let location = layout.location(layout.documentRange.location, offsetBy: offset) else { return }
+              let location = layout.location(layout.documentRange.location, offsetBy: offset) else { return false }
         if target.moveCaret && textView.isEditable {
             window?.makeFirstResponder(textView)
             textView.setSelectedRange(NSRange(location: offset, length: 0))
             reportCaret()
         }
-        textView.scrollRangeToVisible(NSRange(location: offset, length: min(target.range?.length ?? 0, 128, length - offset)))
-        guard let fragment = layout.textLayoutFragment(for: location) else { return }
+        // Resolve the destination before scrolling. A deferred scrollRangeToVisible
+        // can otherwise move the viewport back after a subsequent line jump.
+        layout.ensureLayout(for: NSTextRange(location: location))
+        guard let fragment = layout.textLayoutFragment(for: location) else { return false }
         let row = fragment.textLineFragment(for: location, isUpstreamAffinity: false)?.typographicBounds
         let y = fragment.layoutFragmentFrame.minY + (row?.minY ?? 0)
         let bounds = scroll.contentView.bounds
         let pad = target.range == nil ? 0 : min(96, bounds.height / 3)
-        let point = CGPoint(x: wrap || target.range == nil ? 0 : bounds.minX,
-                            y: y == 0 ? 0 : max(0, y + textView.textContainerOrigin.y - pad))
-        textView.scroll(point)
+        var x: CGFloat = 0
+        if !wrap, let hit = target.range, let range = textView.target(hit, in: layout) {
+            layout.enumerateTextSegments(in: range, type: .standard, options: .rangeNotRequired) { _, frame, _, _ in
+                x = max(0, frame.minX - bounds.width / 3)
+                return false
+            }
+        }
+        textView.scroll(CGPoint(x: x, y: y == 0 ? 0 : max(0, y + textView.textContainerOrigin.y - pad)))
+        layout.textViewportLayoutController.layoutViewport()
+        return true
     }
 }
 #endif

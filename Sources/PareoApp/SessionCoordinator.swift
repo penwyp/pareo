@@ -114,7 +114,7 @@ import SwiftUI
         // a sheet was open. A cancelled quit keeps previously declined drafts.
         func next(_ approved: [UUID: UUID]) {
             guard let model = openSessions.first(where: {
-                $0.isComposing || ($0.isDirty && approved[$0.id] != $0.editRevision)
+                $0.isComposing || $0.editPrompt != nil || ($0.isDirty && approved[$0.id] != $0.editRevision)
             }) else { reply(true); return }
             let edit = model.editRevision, id = model.id
             model.activate()

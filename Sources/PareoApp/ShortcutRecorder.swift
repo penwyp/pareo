@@ -124,6 +124,8 @@ struct ShortcutCapture: NSViewRepresentable {
         var isMonitoring: Bool { monitor != nil }
         override var acceptsFirstResponder: Bool { true }
 
+        isolated deinit { stop() }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window else { stop(); return }

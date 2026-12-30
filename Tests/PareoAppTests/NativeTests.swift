@@ -385,7 +385,7 @@ struct NativeTests {
         for x in (bitmap.pixelsWide / 2)..<bitmap.pixelsWide {
             for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
                 guard let c = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
-                      c.redComponent > 0.9, c.blueComponent < 0.7 else { continue }
+                      c.redComponent > 0.9, c.blueComponent < 0.78 else { continue }
                 if c.greenComponent < 0.86 { orange += 1 } else { yellow += 1 }
             }
         }

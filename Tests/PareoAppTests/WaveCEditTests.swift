@@ -208,6 +208,26 @@ struct WaveCEditTests {
         }
     }
 
+    @Test func saveAsUsesDefaultPermissionsAndNormalizesFallback() async throws {
+        let original = Data("a\r\nb\rc".utf8)
+        let f = try Fixture(original)
+        defer { f.clear() }
+        let m = f.reader
+        try await f.start()
+        let copy = f.directory.appendingPathComponent("copy.md")
+        let normalMode = try #require(Reader.readSource(f.other).posixPermissions)
+        m.sourceChanged("甲\r\n乙\r丙\n丁")
+        m.selectDestination = { _ in copy }
+        try #require(m.saveAs())
+        let expected = "甲\n乙\n丙\n丁"
+        #expect(try Data(contentsOf: copy) == Data(expected.utf8))
+        #expect(try Data(contentsOf: f.file) == original)
+        #expect(try Reader.readSource(copy) == m.sourceMetadata)
+        #expect(m.sourceMetadata.posixPermissions == normalMode && normalMode & 0o111 == 0)
+        #expect(m.sourceText == expected && m.savedText == expected && !m.isDirty)
+        #expect(m.sourceLines.starts == SourceLineIndex(expected).starts)
+    }
+
     @Test func actualWindowRefusesToCloseOnSaveFailureAndCancel() async throws {
         let f = try Fixture()
         defer { f.clear() }
@@ -248,6 +268,36 @@ struct WaveCEditTests {
         #expect(try Data(contentsOf: f.other) == Data("# 未保存草稿".utf8))
     }
 
+    @Test func cleanWindowWithEditPromptBlocksClose() throws {
+        let f = try Fixture()
+        defer { f.clear() }
+        let m = f.reader
+        let window = NSWindow()
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let delegate = ReaderWindowDelegate(window: window, model: m)
+        m.editPrompt = .conflict
+        try #require(!m.isDirty && !m.isComposing)
+        #expect(!delegate.windowShouldClose(window))
+        #expect(m.toast?.message == "请先处理当前弹窗" && m.editPrompt == .conflict)
+    }
+
+    @Test func cleanSessionWithEditPromptBlocksQuit() async throws {
+        let f = try Fixture()
+        defer { f.clear() }
+        let m = f.reader
+        let delegate = PareoApplicationDelegate()
+        delegate.coordinator = m.coordinator
+        m.editPrompt = .conflict
+        try #require(!m.isDirty && !m.isComposing)
+        try #require(delegate.applicationShouldTerminate(.shared) == .terminateLater)
+        for _ in 0..<100 where m.toast == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(m.toast?.message == "请先处理当前弹窗" && m.editPrompt == .conflict)
+        var quit: Bool?
+        m.coordinator.confirmTermination { quit = $0 }
+        #expect(quit == false)
+    }
+
     @Test func quitDecisionsCoverAllWindowsAndRejectOtherEditorsTarget() async throws {
         let f = try Fixture()
         defer { f.clear() }
@@ -267,6 +317,8 @@ struct WaveCEditTests {
         coordinator.confirmTermination { quit = $0 }
         let first = m.editPrompt == .unsaved ? m : n
         let last = first === m ? n : m
+        first.confirmChanges { #expect(!$0) }
+        #expect(first.toast?.message == "请先处理当前弹窗" && first.editPrompt == .unsaved)
         first.respondToChanges(.discard)
         #expect(quit == nil && last.editPrompt == .unsaved)
         last.respondToChanges(.cancel)
