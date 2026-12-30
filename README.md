@@ -1,47 +1,36 @@
-# PenRead
+# Pareo
 
-本地只读的技术文档阅读器。终端用于扫读，macOS 应用用于追踪图中关系、对照正文和看宽表。打开单个文件就能用，文档无需导入，也不会上传。
+原生 Swift 的本地技术文档阅读器。目标是从终端直接读 Markdown、源码和日志，在 macOS 原生窗口看同一文档的图文。新版与 0.2.0 的 Node/WebKit 实现相互独立，旧代码只保留作历史性能、语法和交互对照。
 
-```sh
-pr README.md
-pr --app README.md
-pr --web README.md
-pr --theme dark --width 120 README.md
-pr --print README.md > preview.txt
-cat README.md | penread -
-```
+## 构建
 
-`penread` 是命令本名。`pr` 是本机 Foundry 在交互式 zsh 中配置的别名。脚本请用 `penread`，避免误调用系统的 `/usr/bin/pr`。已打开的终端执行 `exec zsh` 后生效。本机保留 `pr-old` 作为旧入口。
-
-## 终端
-
-有图的文档会按列宽选择方向，窗口变化后重排。若宽度仍然不够，左右键横移。按 `/` 查找、`n` 或 `N` 继续查找、`g` 或 `G` 跳到开头或末尾、空格或 `b` 翻页、`o` 在应用中打开、`q` 退出。普通文档和目录沿用 Glow 的快捷键。可用 `pr --glow …` 透传原参数。
-
-`--theme` 支持 auto、light、dark、paper 和 ink。终端的 paper、ink 分别映射到浅色、深色，另可用 notty、dracula 和 tokyo-night。输出到管道默认无颜色。
-
-## 桌面与浏览器
-
-打开「PenRead」后按 ⌘O 选文件，或从 Finder 的「打开方式」选择 PenRead。应用会跟随原地写入和原子替换，复用未改动的图。⌘J 切换目录，⌘F 查找正文和图中标签，⌘[ 返回，⌘R 重读。点击右上角设置可分别调整页面、图形、正文宽度和字号。
-
-- 图表默认可超出正文栏宽度。自动模式下按 16 像素设计的流程图文字最多缩小到约 14 像素。空间不够时拖动或滚动，点击百分比可切换适宽，按住 ⌘ 滚轮缩放。
-- 点击流程图节点显示其上下游，再次点击取消。固定图形后可以拖动分隔条，一边看图一边读正文。窄窗口会自动改为上下对照。按 Esc 退出图形全屏。
-- 自动排版会尝试对齐汇入同一节点的独立起点，也可按图切回作者方向。遇到「兼容显示」可查看原始围栏或切回作者方向核对。解析失败时保留源码和错误位置。
-- `--web` 生成离线页面，依赖项目的 dist 资源。浏览器预览为快照，文件监听、原生打开及返回由 App 提供。
-
-## 安装与验证
-
-macOS 14 及以上，Swift 工具链、Node.js 22.12 及以上、Glow 和 less。语料扫描用 ripgrep，浏览器回放需本机 Chrome 或设置 CHROME 可执行文件路径。
+Swift 6.2+、macOS 14+（核心与 CLI 也可在 Linux 构建）。依赖锁定在 Package.resolved；无需 Node、Glow 或浏览器进程。
 
 ```sh
-npm ci
-npm run build
-npm test
-npm run interactions
-npm run install:local
+swift build -c release --product pareo
+.build/release/pareo README.md
+.build/release/pareo --print --no-color --width 120 README.md
+cat README.md | .build/release/pareo -
+bash scripts/build-native.sh       # macOS: dist/Pareo.app 与 dist/pareo
+open dist/Pareo.app
+dist/pareo --app README.md        # App 已注册后
 ```
 
-安装器写入 `/Applications/PenRead.app` 和指向项目源码的 `~/.local/bin/penread`，不会替换系统命令，也不修改默认文件关联。移动项目后需要重建软链接。单独使用其他 zsh 配置时，可将 `alias pr=penread` 加入配置。
+可自行将 dist/pareo 加入 PATH，或设置 `alias pr=pareo`；安装脚本不覆盖任何系统命令或默认文件关联。
 
-App 默认仅加载文档目录内的本地位图，不主动加载远程资源。渲染缓存、网页快照及经标准输入送入 App 的文档位于 `~/Library/Caches/PenRead/`，其中可能包含原文。应用菜单可清除图形磁盘缓存。退出后可以删除该缓存目录清除所有快照。卸载时移走应用和上述软链接，新的 Foundry 终端会恢复旧入口。
+## 设计
 
-[项目背景](docs/background.md) · [架构与边界](docs/architecture.md) · [实测与复现](docs/verification.md)
+- Swift Markdown / cmark-gfm 解析成共享的文档块。正文、代码、表格、图形统一栏宽；大文本在块级分段，文件读取和解析不占主线程。
+- MermaidKit 原生计算、PDF 矢量绘制；仅对可验证平坦 DAG 尝试自动布局。结构解析有缺口时保留源码，不悄悄丢字；未支持的样式显示诊断。
+- AppKit/SwiftUI、懒加载阅读栏、系统快捷键、搜索、目录、文件更新、固定图形、作者方向与原生 PDF。
+- CLI 为 Swift 原生渲染，交互终端可用系统 less；管道不主动发 ANSI。图形终端采用字符布局/语义说明加原文兜底。
+- 本地只读；关闭自动外网载入，图形源只留进程内有界缓存。打开链接、文件由读者发起。
+
+## 验收
+
+```sh
+swift test --enable-code-coverage
+python3 scripts/benchmark-native.py .build/release/pareo
+```
+
+[产品目标](docs/product-overview.md) · [新实现与验收状态](docs/native-rebuild.md) · [0.2.0 历史说明](docs/legacy-readme.md)

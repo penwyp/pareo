@@ -39,3 +39,7 @@ dist/
 build/
 .DS_Store
 .evidence/
+
+# Native Swift rebuild
+.build/
+.swiftpm/

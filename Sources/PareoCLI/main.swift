@@ -1,0 +1,68 @@
+import Foundation
+import PareoCore
+#if os(macOS)
+import Darwin
+#else
+import Glibc
+#endif
+
+func width() -> Int {
+    var size = winsize()
+    if ioctl(STDOUT_FILENO, UInt(TIOCGWINSZ), &size) == 0, size.ws_col >= 20 { return Int(size.ws_col) }
+    return 100
+}
+func run() throws {
+    let options = try TerminalOptions.parse(Array(CommandLine.arguments.dropFirst()))
+    if options.help { print(TerminalOptions.usage); return }
+    if options.version { print("Pareo 0.3.0"); return }
+    let input = options.path ?? "-"
+    if options.app {
+        #if os(macOS)
+        guard input != "-" else { throw TerminalOptions.ArgumentError.invalid("--app requires a file") }
+        let url = URL(fileURLWithPath: input)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        process.arguments = ["-a", "Pareo", url.path]
+        try process.run(); process.waitUntilExit()
+        if process.terminationStatus != 0 { exit(process.terminationStatus) }
+        return
+        #else
+        throw TerminalOptions.ArgumentError.invalid("--app is available on macOS")
+        #endif
+    }
+    if options.path == nil && isatty(STDIN_FILENO) == 1 { print(TerminalOptions.usage); return }
+    let started = ProcessInfo.processInfo.systemUptime
+    let document: ReadingDocument
+    if input == "-" {
+        let data = FileHandle.standardInput.readDataToEndOfFile()
+        document = Reader.parse(try Reader.decode(data), kind: options.force ?? .markdown, byteCount: data.count)
+    } else { document = try Reader.read(URL(fileURLWithPath: input), force: options.force) }
+    let parsed = ProcessInfo.processInfo.systemUptime
+    let tty = isatty(STDOUT_FILENO) == 1
+    let output = TerminalRenderer.render(document, width: options.width ?? width(), color: tty && !options.noColor && ProcessInfo.processInfo.environment["NO_COLOR"] == nil)
+    if options.metrics {
+        let finished = ProcessInfo.processInfo.systemUptime
+        let record: [String:Any] = ["bytes":document.byteCount,"blocks":document.blocks.count,
+            "diagrams":document.diagramCount,"readParseMs":(parsed-started)*1000,"renderMs":(finished-parsed)*1000]
+        if let data = try? JSONSerialization.data(withJSONObject:record,options:[.sortedKeys]) {
+            FileHandle.standardError.write(data + Data([10]))
+        }
+    }
+    if tty && !options.printOnly && FileManager.default.isExecutableFile(atPath: "/usr/bin/less") {
+        let pipe = Pipe()
+        let pager = Process()
+        pager.executableURL = URL(fileURLWithPath: "/usr/bin/less")
+        pager.arguments = ["-R", "-S", "-F", "-X"]
+        pager.standardInput = pipe
+        try pager.run()
+        // Ignore SIGPIPE if the user exits before reading the whole stream.
+        signal(SIGPIPE, SIG_IGN)
+        try? pipe.fileHandleForWriting.write(contentsOf: Data(output.utf8))
+        try? pipe.fileHandleForWriting.close()
+        pager.waitUntilExit()
+    } else { print(output) }
+}
+do { try run() } catch {
+    FileHandle.standardError.write(Data(("pareo: " + error.localizedDescription + "\n").utf8))
+    exit(2)
+}
