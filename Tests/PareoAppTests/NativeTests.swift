@@ -204,9 +204,10 @@ struct NativeTests {
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
         defer {try? FileManager.default.removeItem(at:root)}
         let image=root.appendingPathComponent("thumbnail.png")
-        let rep=try #require(NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:8,pixelsHigh:8,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0))
-        for x in 0..<8 {for y in 0..<8 {rep.setColor(.systemBlue,atX:x,y:y)}}
-        try #require(rep.representation(using:.png,properties:[:])).write(to:image)
+        let rep=try #require(NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:8,pixelsHigh:8,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:NSColorSpaceName.deviceRGB,bytesPerRow:0,bitsPerPixel:0))
+        for x in 0..<8 {for y in 0..<8 {rep.setColor(NSColor.systemBlue,atX:x,y:y)}}
+        let png=try #require(rep.representation(using:NSBitmapImageRep.FileType.png,properties:[:]))
+        try png.write(to:image)
         #expect(await LocalImage.thumbnail(image) != nil)
         #expect(await LocalImage.thumbnail(nil) == nil)
         #expect(await LocalImage.thumbnail(root.appendingPathComponent("missing.png")) == nil)
@@ -240,7 +241,8 @@ struct NativeTests {
         _=NSApplication.shared
         let source="flowchart TD\nA[Start] --> B[End]"
         let result=await DiagramCache().render(source,dark:false)
-        let pdf=try #require(PDFDocument(data:try #require(result.data)))
+        let bytes=try #require(result.data)
+        let pdf=try #require(PDFDocument(data:bytes))
         let page=try #require(pdf.page(at:0))
         let view=ClickablePDF(frame:CGRect(x:0,y:0,width:600,height:400))
         view.document=pdf;view.nodes=result.nodes
