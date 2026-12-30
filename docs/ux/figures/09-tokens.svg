@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="840" viewBox="0 0 1280 840" role="img">
+<title>Pareo native reader concept</title>
+<defs><filter id="shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="6" stdDeviation="11" flood-opacity=".15"/></filter></defs>
+<rect x="0" y="0" width="1280" height="840" rx="0" fill="#F4F4F6"/>
+<text x="40" y="54" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="30" font-weight="650" fill="#202124" text-anchor="start">Pareo  /  Design tokens</text>
+<text x="40" y="82" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="400" fill="#62666D" text-anchor="start">Typography · color · controls · alignment · native components</text>
+<rect x="40" y="112" width="578" height="324" rx="9" fill="#FCFCFD" stroke="#DADCE1" stroke-width="1"/>
+<text x="60" y="145" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="17" font-weight="650" fill="#202124" text-anchor="start">01  Typography</text>
+<text x="60" y="197" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="30" font-weight="650" fill="#202124" text-anchor="start">资源元数据</text>
+<text x="598" y="197" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="11" font-weight="400" fill="#62666D" text-anchor="end">H1  30 / 38</text>
+<text x="60" y="242" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="23" font-weight="650" fill="#202124" text-anchor="start">资源关系</text>
+<text x="598" y="242" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="11" font-weight="400" fill="#62666D" text-anchor="end">H2  23 / 32</text>
+<text x="60" y="282" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="19" font-weight="600" fill="#202124" text-anchor="start">识别与映射</text>
+<text x="598" y="282" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="11" font-weight="400" fill="#62666D" text-anchor="end">H3  19 / 27</text>
+<text x="60" y="321" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="16" font-weight="400" fill="#202124" text-anchor="start">技术文档以清晰的正文开始。</text>
+<text x="598" y="321" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="11" font-weight="400" fill="#62666D" text-anchor="end">Body 16 / 25</text>
+<text x="60" y="354" font-family="SFMono-Regular, Menlo, Noto Sans Mono CJK SC, monospace" font-size="14" font-weight="400" fill="#202124" text-anchor="start">kind: ResourceRef</text>
+<text x="598" y="354" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="11" font-weight="400" fill="#62666D" text-anchor="end">Code 14 / 21</text>
+<text x="60" y="389" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="12" font-weight="400" fill="#202124" text-anchor="start">docs/design · UTF-8 · 只读</text>
+<text x="598" y="389" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="11" font-weight="400" fill="#62666D" text-anchor="end">Caption 12</text>
+<rect x="642" y="112" width="598" height="324" rx="9" fill="#FCFCFD" stroke="#DADCE1" stroke-width="1"/>
+<text x="662" y="145" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="17" font-weight="650" fill="#202124" text-anchor="start">02  Paper palettes</text>
+<rect x="662" y="167" width="174" height="216" rx="7" fill="#FCFCFD" stroke="#DADCE1" stroke-width="1"/>
+<text x="675" y="195" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="650" fill="#202124" text-anchor="start">素白</text>
+<text x="675" y="223" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="20" font-weight="600" fill="#202124" text-anchor="start">Aa 文本</text>
+<text x="675" y="246" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="12" font-weight="400" fill="#62666D" text-anchor="start">文档次级信息</text>
+<text x="675" y="270" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="12" font-weight="400" fill="#145BBB" text-anchor="start">打开相关资源</text>
+<rect x="675" y="289" width="13" height="13" rx="2" fill="#202124" stroke="#DADCE1" stroke-width="1"/>
+<text x="696" y="300" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#62666D" text-anchor="start">#202124</text>
+<rect x="675" y="309" width="13" height="13" rx="2" fill="#62666D" stroke="#DADCE1" stroke-width="1"/>
+<text x="696" y="320" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#62666D" text-anchor="start">#62666D</text>
+<rect x="675" y="329" width="13" height="13" rx="2" fill="#F1F3F5" stroke="#DADCE1" stroke-width="1"/>
+<text x="696" y="340" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#62666D" text-anchor="start">#F1F3F5</text>
+<rect x="675" y="349" width="13" height="13" rx="2" fill="#145BBB" stroke="#DADCE1" stroke-width="1"/>
+<text x="696" y="360" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#62666D" text-anchor="start">#145BBB</text>
+<rect x="850" y="167" width="174" height="216" rx="7" fill="#F5F0E5" stroke="#D8CFBD" stroke-width="1"/>
+<text x="863" y="195" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="650" fill="#2C2922" text-anchor="start">暖纸</text>
+<text x="863" y="223" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="20" font-weight="600" fill="#2C2922" text-anchor="start">Aa 文本</text>
+<text x="863" y="246" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="12" font-weight="400" fill="#686050" text-anchor="start">文档次级信息</text>
+<text x="863" y="270" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="12" font-weight="400" fill="#235B92" text-anchor="start">打开相关资源</text>
+<rect x="863" y="289" width="13" height="13" rx="2" fill="#2C2922" stroke="#D8CFBD" stroke-width="1"/>
+<text x="884" y="300" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#686050" text-anchor="start">#2C2922</text>
+<rect x="863" y="309" width="13" height="13" rx="2" fill="#686050" stroke="#D8CFBD" stroke-width="1"/>
+<text x="884" y="320" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#686050" text-anchor="start">#686050</text>
+<rect x="863" y="329" width="13" height="13" rx="2" fill="#EBE3D3" stroke="#D8CFBD" stroke-width="1"/>
+<text x="884" y="340" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#686050" text-anchor="start">#EBE3D3</text>
+<rect x="863" y="349" width="13" height="13" rx="2" fill="#235B92" stroke="#D8CFBD" stroke-width="1"/>
+<text x="884" y="360" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#686050" text-anchor="start">#235B92</text>
+<rect x="1038" y="167" width="174" height="216" rx="7" fill="#15171B" stroke="#353A43" stroke-width="1"/>
+<text x="1051" y="195" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="650" fill="#E7E9ED" text-anchor="start">夜读</text>
+<text x="1051" y="223" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="20" font-weight="600" fill="#E7E9ED" text-anchor="start">Aa 文本</text>
+<text x="1051" y="246" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="12" font-weight="400" fill="#A5ABB6" text-anchor="start">文档次级信息</text>
+<text x="1051" y="270" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="12" font-weight="400" fill="#8AB9FF" text-anchor="start">打开相关资源</text>
+<rect x="1051" y="289" width="13" height="13" rx="2" fill="#E7E9ED" stroke="#353A43" stroke-width="1"/>
+<text x="1072" y="300" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#A5ABB6" text-anchor="start">#E7E9ED</text>
+<rect x="1051" y="309" width="13" height="13" rx="2" fill="#A5ABB6" stroke="#353A43" stroke-width="1"/>
+<text x="1072" y="320" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#A5ABB6" text-anchor="start">#A5ABB6</text>
+<rect x="1051" y="329" width="13" height="13" rx="2" fill="#22262E" stroke="#353A43" stroke-width="1"/>
+<text x="1072" y="340" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#A5ABB6" text-anchor="start">#22262E</text>
+<rect x="1051" y="349" width="13" height="13" rx="2" fill="#8AB9FF" stroke="#353A43" stroke-width="1"/>
+<text x="1072" y="360" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#A5ABB6" text-anchor="start">#8AB9FF</text>
+<text x="662" y="416" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="11" font-weight="400" fill="#62666D" text-anchor="start">System theme uses semantic NSColor, not these hardcoded shell colors.</text>
+<rect x="40" y="460" width="578" height="330" rx="9" fill="#FCFCFD" stroke="#DADCE1" stroke-width="1"/>
+<text x="60" y="494" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="17" font-weight="650" fill="#202124" text-anchor="start">03  Native component states</text>
+<rect x="60" y="521" width="100" height="32" rx="6" fill="#F1F3F5"/>
+<text x="110" y="542" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="500" fill="#202124" text-anchor="middle">打开</text>
+<text x="110" y="573" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#62666D" text-anchor="middle">Normal</text>
+<rect x="172" y="521" width="100" height="32" rx="6" fill="#E5E9EF"/>
+<text x="222" y="542" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="500" fill="#202124" text-anchor="middle">打开</text>
+<text x="222" y="573" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#62666D" text-anchor="middle">Hover</text>
+<rect x="284" y="521" width="100" height="32" rx="6" fill="#D6DDE8"/>
+<text x="334" y="542" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="500" fill="#202124" text-anchor="middle">打开</text>
+<text x="334" y="573" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#62666D" text-anchor="middle">Pressed</text>
+<rect x="396" y="521" width="100" height="32" rx="6" fill="#F1F3F5" stroke="#1769D3" stroke-width="1"/>
+<text x="446" y="542" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="500" fill="#202124" text-anchor="middle">打开</text>
+<text x="446" y="573" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#62666D" text-anchor="middle">Focus</text>
+<rect x="508" y="521" width="100" height="32" rx="6" fill="#F5F5F6"/>
+<text x="558" y="542" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="500" fill="#9B9EA4" text-anchor="middle">打开</text>
+<text x="558" y="573" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#62666D" text-anchor="middle">Disabled</text>
+<rect x="60" y="595" width="520" height="30" rx="5" fill="#DDEAFE"/>
+<text x="74" y="615" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="500" fill="#145BBB" text-anchor="start">已选中</text>
+<rect x="60" y="633" width="520" height="30" rx="5" fill="#E6E7EB"/>
+<text x="74" y="653" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="500" fill="#62666D" text-anchor="start">未激活窗口</text>
+<rect x="60" y="671" width="520" height="30" rx="5" fill="#F1F3F5"/>
+<text x="74" y="691" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="500" fill="#62666D" text-anchor="start">正在读取</text>
+<rect x="60" y="709" width="520" height="30" rx="5" fill="#FDE7E5"/>
+<text x="74" y="729" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="500" fill="#A53A32" text-anchor="start">失败 · 可重试</text>
+<rect x="642" y="460" width="598" height="330" rx="9" fill="#FCFCFD" stroke="#DADCE1" stroke-width="1"/>
+<text x="662" y="494" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="17" font-weight="650" fill="#202124" text-anchor="start">04  Unified reader column</text>
+<line x1="690" y1="516" x2="690" y2="762" stroke="#1769D3" stroke-width="1" stroke-linecap="round" stroke-dasharray="4 4"/>
+<line x1="1191" y1="516" x2="1191" y2="762" stroke="#1769D3" stroke-width="1" stroke-linecap="round" stroke-dasharray="4 4"/>
+<text x="690" y="531" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#145BBB" text-anchor="start">left</text>
+<text x="1191" y="531" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="10" font-weight="400" fill="#145BBB" text-anchor="end">right</text>
+<text x="690" y="560" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="22" font-weight="650" fill="#202124" text-anchor="start">标题与正文</text>
+<text x="690" y="588" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="15" font-weight="400" fill="#202124" text-anchor="start">所有块共享外边界，内容在块内排版。</text>
+<rect x="690" y="604" width="501" height="44" rx="6" fill="#F1F3F5" stroke="#DADCE1" stroke-width="1"/>
+<text x="704" y="631" font-family="SFMono-Regular, Menlo, Noto Sans Mono CJK SC, monospace" font-size="13" font-weight="400" fill="#62666D" text-anchor="start">code / table</text>
+<rect x="690" y="662" width="501" height="75" rx="6" fill="#F1F3F5" stroke="#DADCE1" stroke-width="1"/>
+<rect x="817" y="678" width="248" height="43" rx="5" fill="#FCFCFD" stroke="#DADCE1" stroke-width="1"/>
+<text x="941" y="706" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="13" font-weight="400" fill="#202124" text-anchor="middle">diagram / image</text>
+<text x="662" y="766" font-family="-apple-system, BlinkMacSystemFont, Noto Sans CJK SC, Arial, sans-serif" font-size="11" font-weight="400" fill="#62666D" text-anchor="start">≤1 pt alignment tolerance  ·  4 / 8 / 12 / 16 / 24 / 32 / 48 pt</text>
+</svg>
