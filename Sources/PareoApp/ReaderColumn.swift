@@ -61,7 +61,7 @@ struct ReaderColumn: View, Equatable {
                     }
                 }.scrollTargetLayout().frame(width: column)
                     .padding(.bottom, 64).frame(maxWidth: .infinity)
-                    .background(ScrollHost(model: model))
+                    .background(ScrollHost(model: model, paper: paper))
             }
             .scrollPosition(id: Binding(get: { position.anchor }, set: { id in
                 if let id, id != position.anchor, position.contains(id), !model.viewport.isRestoring {

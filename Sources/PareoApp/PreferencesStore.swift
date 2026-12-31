@@ -115,7 +115,13 @@ struct LegacyDiagramDefaults: DynamicProperty {
         let limit = read(.recentLimit, 100)
         recentLimit = Self.recentLimits.contains(limit) ? limit : 100
 
-        defaultPaper = choice(.defaultPaper, .system)
+        // The legacy key was copied above only when the current preference was absent.
+        let storedPaper = defaults.string(forKey: Key.defaultPaper.name)
+        let paper = storedPaper.flatMap(Paper.fromStored)
+        defaultPaper = paper ?? .system
+        if let paper, storedPaper != paper.rawValue {
+            defaults.set(paper.rawValue, forKey: Key.defaultPaper.name)
+        }
         defaultFontFamily = choice(.defaultFontFamily, .sans)
         defaultFontSize = Self.fontSize(read(.defaultFontSize, 16.0))
         let spacing = read(.lineHeight, 1.55)

@@ -265,9 +265,9 @@ struct NativeTests {
 
         <div>literal</div>
         """,url:root.appendingPathComponent("guide.md"))
-        try await snapshot(VStack{ForEach(doc.blocks){BlockView(block:$0,document:doc,size:17,paper:.warm)}},width:700,height:760,name:"rich-image")
+        try await snapshot(VStack{ForEach(doc.blocks){BlockView(block:$0,document:doc,size:17,paper:.solarizedLight)}},width:700,height:760,name:"rich-image")
         let plain=Reader.parse("plain text",kind:.plain)
-        try await snapshot(BlockView(block:try #require(plain.blocks.first),document:plain,size:16,paper:.night),width:700,height:320,name:"plain-block")
+        try await snapshot(BlockView(block:try #require(plain.blocks.first),document:plain,size:16,paper:.githubDark),width:700,height:320,name:"plain-block")
     }
     @Test func mappedPDFNode() async throws {
         _=NSApplication.shared
@@ -382,22 +382,26 @@ struct NativeTests {
         await model.refreshSearch(debounce: false)
         #expect(model.matchCount == "1 / 4")
         model.moveMatch(-1)
-        let view = BlockView(block: table, document: doc, size: 18, paper: .white,
+        let paper = Paper.githubLight
+        let view = BlockView(block: table, document: doc, size: 18, paper: paper,
                              columnWidth: 440, query: model.query, currentHit: model.selection?.occurrence)
         let active = try #require(view.tableSelection)
         #expect(active.row == 2 && active.column == 1 && active.occurrence == 1)
         let bitmap = try await snapshot(view.environment(\.colorScheme, .light).background(.white),
                                         width: 440, height: 170, name: "table-current-hit")
-        // The second hit in the right-hand cell is orange, the other three are yellow.
-        var orange = 0, yellow = 0
+        // P3 and calibrated RGB shift the exact channels. Both hits are bright
+        // yellow, but the current hit has much less blue than the normal hit.
+        var currentPixels = 0, normalPixels = 0
         for x in (bitmap.pixelsWide / 2)..<bitmap.pixelsWide {
             for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
                 guard let c = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
-                      c.redComponent > 0.9, c.blueComponent < 0.78 else { continue }
-                if c.greenComponent < 0.86 { orange += 1 } else { yellow += 1 }
+                      c.redComponent > 0.85, c.greenComponent > 0.65,
+                      c.greenComponent - c.blueComponent > 0.10 else { continue }
+                if c.blueComponent < 0.50 { currentPixels += 1 }
+                if c.blueComponent > 0.65 { normalPixels += 1 }
             }
         }
-        #expect(orange > 20 && yellow > 20)
+        #expect(currentPixels > 20 && normalPixels > 20)
     }
 
     @Test func reloadWithSelectionAndSearch() async throws {
@@ -570,10 +574,10 @@ struct NativeTests {
         let widths = BlockView.columnWidths(table.rows, width: 600, font: 15)
         #expect(widths.count == 3 && widths.last! > widths[1])
         #expect(abs(widths.reduce(0, +) - 600) < 0.01)
-        let rows = BlockView(block: table, document: doc, size: 16, paper: .white, columnWidth: 600, query: "body")
+        let rows = BlockView(block: table, document: doc, size: 16, paper: .githubLight, columnWidth: 600, query: "body")
         let shot = try await snapshot(rows.foregroundStyle(.black).background(.white), width: 600, height: 340, name: "table-body")
         #expect(inkBands(shot).count == 5)
-        let quote = BlockView(block: try #require(doc.blocks.last), document: doc, size: 16, paper: .white)
+        let quote = BlockView(block: try #require(doc.blocks.last), document: doc, size: 16, paper: .githubLight)
         let host = NSHostingView(rootView: quote.frame(width: 600))
         #expect((30...70).contains(host.fittingSize.height))
         let bitmap = try await snapshot(quote.frame(width: 600, height: 500).background(.white),
@@ -592,7 +596,7 @@ struct NativeTests {
         #expect(highlightedText.runs.filter { $0.backgroundColor != nil }.count == 3)
         let code = Reader.parse("```swift\n" + String(repeating: "let x = 42\n", count: 1250) + "```")
         let first = try #require(code.blocks.first)
-        let codeView = BlockView(block: first, document: code, size: 16, paper: .white)
+        let codeView = BlockView(block: first, document: code, size: 16, paper: .githubLight)
         #expect(codeView.completeCode == String(repeating: "let x = 42\n", count: 1250))
     }
 
@@ -729,7 +733,7 @@ struct NativeTests {
         _=NSApplication.shared
         let doc=Reader.parse("> A single short quote.")
         let block=try #require(doc.blocks.first)
-        let host=NSHostingView(rootView:BlockView(block:block,document:doc,size:16,paper:.white).frame(width:700,alignment:.leading))
+        let host=NSHostingView(rootView:BlockView(block:block,document:doc,size:16,paper:.githubLight).frame(width:700,alignment:.leading))
         let size=host.fittingSize
         #expect(size.height>0 && size.height<100)
     }

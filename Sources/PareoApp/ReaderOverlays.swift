@@ -33,16 +33,17 @@ struct FloatingSearchBar: View {
                 .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor) }
                 .padding(.trailing, 10)
             ForEach([-1, 1], id: \.self) { step in
-                Button { model.moveMatch(step) } label: {
-                    Image(systemName: step < 0 ? "arrow.up" : "arrow.down").searchControl(width: 34)
+                Button(step < 0 ? "上一个" : "下一个", systemImage: step < 0 ? "chevron.up" : "chevron.down") {
+                    model.moveMatch(step)
                 }
+                .labelStyle(.iconOnly).buttonStyle(.bordered)
                 .disabled(model.hitCount == 0)
                 .accessibilityIdentifier(step < 0 ? "search.previous" : "search.next")
-                .accessibilityLabel(step < 0 ? "上一个" : "下一个")
                 .help(step < 0 ? "上一个 ⇧↩" : "下一个 ↩")
                 .padding(.trailing, step < 0 ? 4 : 6)
             }
-            Button(action: model.endSearch) { Text("完成").searchControl(width: 66) }
+            Button("完成", action: model.endSearch)
+                .buttonStyle(.bordered)
                 .accessibilityIdentifier("search.done")
             Spacer(minLength: 6)
             Button(action: model.endSearch) {
@@ -52,15 +53,6 @@ struct FloatingSearchBar: View {
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
             .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: .separatorColor)) }
             .shadow(color: .black.opacity(0.12), radius: 9, y: 4)
-    }
-}
-
-private extension View {
-    func searchControl(width: CGFloat) -> some View {
-        frame(width: width, height: 30)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)) }
-            .contentShape(Rectangle())
     }
 }
 

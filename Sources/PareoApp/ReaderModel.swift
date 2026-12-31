@@ -378,27 +378,40 @@ struct FileStamp: Equatable {
     @Published private(set) var sidebarFocusRequest = 0
     @Published var narrowDrawer = false
     @Published private(set) var isFocusMode = false
-    private enum AppearanceAnchor { case menu, toolbar }
+    private enum PopoverAnchor { case appearanceMenu, appearanceToolbar, themeMenu, themeToolbar }
     private var dismissalEvent: NSEvent?
-    @Published private var appearanceAnchor: AppearanceAnchor?
+    @Published private var popoverAnchor: PopoverAnchor?
+    private func present(_ anchor: PopoverAnchor, _ presented: Bool) {
+        // A dismissed popover can write back after the next one has opened.
+        if presented { popoverAnchor = anchor }
+        else if popoverAnchor == anchor { dismissAppearance() }
+    }
     var showAppearance: Bool {
-        get { appearanceAnchor == .menu }
-        set { if newValue { appearanceAnchor = .menu } else if showAppearance { dismissAppearance() } }
+        get { popoverAnchor == .appearanceMenu }
+        set { present(.appearanceMenu, newValue) }
     }
     var toolbarAppearance: Bool {
-        get { appearanceAnchor == .toolbar }
-        set { if newValue { appearanceAnchor = .toolbar } else if toolbarAppearance { dismissAppearance() } }
+        get { popoverAnchor == .appearanceToolbar }
+        set { present(.appearanceToolbar, newValue) }
     }
-    var isAnyAppearancePopoverPresented: Bool { appearanceAnchor != nil }
+    var showTheme: Bool {
+        get { popoverAnchor == .themeMenu }
+        set { present(.themeMenu, newValue) }
+    }
+    var toolbarTheme: Bool {
+        get { popoverAnchor == .themeToolbar }
+        set { present(.themeToolbar, newValue) }
+    }
+    var isAnyAppearancePopoverPresented: Bool { popoverAnchor != nil }
     var allowsReaderShortcuts: Bool {
         document != nil && !commandPalette && !isAnyAppearancePopoverPresented && !showGoToLine
     }
     func dismissAppearance() {
-        guard appearanceAnchor != nil else { return }
+        guard popoverAnchor != nil else { return }
         if let event = NSApp?.currentEvent, event.type == .keyDown, event.keyCode == 53 {
             dismissalEvent = event
         }
-        appearanceAnchor = nil
+        popoverAnchor = nil
     }
     @Published var dropCount = 0
     @Published var showEmptyOpen = false
@@ -425,14 +438,23 @@ struct FileStamp: Equatable {
     var effectiveDiagramOptions: DiagramOptions {
         DiagramOptions(layout: preferences.diagramLayout, palette: preferences.diagramPalette, fit: preferences.diagramFit)
     }
-    var hasAppearanceOverride: Bool {
-        paperOverride != nil || fontSizeOverride != nil || columnWidthOverride != nil || fontFamilyOverride != nil
+    var hasTypographyOverride: Bool {
+        fontSizeOverride != nil || columnWidthOverride != nil || fontFamilyOverride != nil
     }
-    func resetDocumentAppearance() {
-        paperOverride = nil
+    var hasAppearanceOverride: Bool { paperOverride != nil || hasTypographyOverride }
+    func resetTypographyOverrides() {
         fontSizeOverride = nil
         columnWidthOverride = nil
         fontFamilyOverride = nil
+    }
+    func resetDocumentAppearance() {
+        paperOverride = nil
+        resetTypographyOverrides()
+    }
+    func applyCurrentThemeAsDefault() {
+        preferences.defaultPaper = effectivePaper
+        paperOverride = nil
+        showToast("已设为默认主题")
     }
     @Published var search = false
     @Published private(set) var focusRequest = 0
@@ -541,6 +563,18 @@ struct FileStamp: Equatable {
     }
 
     deinit { previewTask?.cancel(); fade?.cancel(); job?.cancel(); savePlainPosition?.cancel() }
+
+    func toggleSourcePreview() {
+        guard document != nil, !busy, !isComposing else { return }
+        if viewMode == .reading {
+            setViewMode(.source)
+        } else if isEditing {
+            endEditing()
+            return
+        } else {
+            setViewMode(.reading)
+        }
+    }
 
     // Keep source selection and undo in one TextKit view across mode changes.
     // Only explicit source gestures drive the reader. Only live reader scrolling

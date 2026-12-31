@@ -270,6 +270,45 @@ struct SyntaxTests {
         #expect(tokens.contains(.init(kind:.comment,text:"// comment")))
         #expect(Syntax.tokens("let x",language:"").first?.kind == .plain)
     }
+    @Test func identifiersAndBlockComments() {
+        let source = "@MainActor func run(_ x: ReaderModel) -> NSView /* 文\n*/ { String HTTP SELECT if(x) } /* end*"
+        let tokens = Syntax.tokens(source, language: "swift")
+        #expect(tokens.map(\.text).joined() == source)
+        #expect(tokens.allSatisfy { !$0.text.isEmpty })
+        #expect(tokens.filter { $0.kind == .type }.map(\.text) == ["@MainActor", "ReaderModel", "NSView", "String"])
+        #expect(tokens.filter { $0.kind == .function }.map(\.text) == ["run"])
+        #expect(tokens.contains(.init(kind: .plain, text: "HTTP")))
+        #expect(tokens.contains(.init(kind: .keyword, text: "SELECT")))
+        #expect(tokens.filter { $0.kind == .comment }.map(\.text) == ["/* 文\n*/", "/* end*"])
+        #expect(Syntax.tokens("", language: "text").isEmpty)
+        #expect(Syntax.tokens("", language: "").isEmpty)
+    }
+    @Test(arguments: ["json", "yaml", "yml", "toml"])
+    func propertyKeys(_ language: String) {
+        let source = #"{"🦊": "value", user-id: 42, true: 'data', "literal" : 0}"#
+        let tokens = Syntax.tokens(source, language: language)
+        #expect(tokens.map(\.text).joined() == source)
+        #expect(tokens.allSatisfy { !$0.text.isEmpty })
+        let expected = language == "json" ? [#""🦊""#, "user-id", "true", #""literal""#] : [#""🦊""#]
+        #expect(tokens.filter { $0.kind == .property }.map(\.text) == expected)
+        #expect(tokens.filter { $0.kind == .plain && $0.text == ":" }.count == 4)
+    }
+    @Test(arguments: ["yaml", "yml", "toml"])
+    func bareKeysAndURLValues(_ language: String) {
+        let source = "evidence: https://example.invalid/path\n  - user-id: 42\n\tactive: true"
+        let tokens = Syntax.tokens(source, language: language)
+        #expect(tokens.map(\.text).joined() == source)
+        #expect(tokens.filter { $0.kind == .property }.map(\.text) == ["evidence", "user-id", "active"])
+        #expect(tokens.contains(.init(kind: .plain, text: "https")))
+        #expect(!tokens.contains { $0.kind == .comment })
+    }
+    @Test(arguments: ["python", "py", "bash", "sh", "ruby"])
+    func doubleSlashIsNotAHashComment(_ language: String) {
+        let source = "x = a // b # result"
+        let tokens = Syntax.tokens(source, language: language)
+        #expect(tokens.map(\.text).joined() == source)
+        #expect(tokens.filter { $0.kind == .comment }.map(\.text) == ["# result"])
+    }
     @Test func plainPrintExact() {
         let raw = String(repeating:"中文\n",count:13000)
         #expect(TerminalRenderer.render(Reader.parse(raw,kind:.plain),width:80) == raw)

@@ -156,6 +156,8 @@ struct ScenarioHost: ViewModifier {
             guard !launched else { return }
             windowMode = "NSHostingController"
             let model = coordinator.session()
+            // A headless hosting controller has no Finder launch event to wait for.
+            model.finishStartup()
             let size = CGSize(width: 1280, height: 840)
             let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .resizable, .closable],
                                   backing: .buffered, defer: false)
@@ -354,7 +356,7 @@ struct ScenarioHost: ViewModifier {
                 try check(window.representedURL == main, "窗口未关联文档")
                 try await shot("document")
                 let actions = window.toolbar?.items.map(\.itemIdentifier.rawValue).filter { $0.hasPrefix("reader.") }
-                try check(actions == ["reader.sidebar", "reader.back", "reader.forward", "reader.find", "reader.appearance"],
+                try check(actions == ["reader.sidebar", "reader.back", "reader.forward", "reader.find", "reader.theme", "reader.appearance"],
                           "默认工具栏不符，实际为 \(actions ?? [])")
 
                 passed("专注阅读与退出")
@@ -369,6 +371,40 @@ struct ScenarioHost: ViewModifier {
                 try await press("outline.\(target)")
                 try await wait("大纲定位") { model.anchor == target }
                 let revisionBeforeSwitch = model.revision
+                passed("⌘R 切换预览与源文并保持锚点")
+                guard let line = model.sourceLine else { throw Failure("缺少标题对应的源行") }
+                func togglePreview() throws {
+                    let enabled = model.allowsReaderShortcuts && !model.busy
+                    let shortcut = model.coordinator.commands.menuShortcut(for: .toggleSourcePreview,
+                        enabled: enabled, textFocus: window.firstResponder is NSTextView)
+                    try check(enabled && shortcut == KeyboardShortcut("r"), "⌘R 未绑定到切换预览")
+                    guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                        timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "r",
+                        charactersIgnoringModifiers: "r", isARepeat: false, keyCode: 15) else {
+                        throw Failure("无法创建 ⌘R 事件")
+                    }
+                    if launched, windowMode == "WindowGroup", window.isKeyWindow {
+                        try check(NSApp.mainMenu?.performKeyEquivalent(with: event) == true, "主菜单未响应 ⌘R")
+                    } else if #available(macOS 14.4, *) {
+                        // Hosted windows lack a scene menu. Exercise AppKit routing with the registered binding.
+                        let menu = NSHostingMenu(rootView: Button(ActionID.toggleSourcePreview.title,
+                            action: model.toggleSourcePreview).keyboardShortcut(shortcut))
+                        menu.update()
+                        try check(!window.performKeyEquivalent(with: event), "阅读窗口拦截了 ⌘R")
+                        try check(menu.performKeyEquivalent(with: event), "菜单未响应 ⌘R")
+                    } else {
+                        model.toggleSourcePreview()
+                    }
+                }
+                try togglePreview()
+                let pane = model.sourcePane
+                try await wait("源文锚点") { model.viewMode == .source && pane.visibleAnchor == line }
+                try check(window.makeFirstResponder(pane.textView) && window.firstResponder === pane.textView,
+                          "源文未取得焦点")
+                try togglePreview()
+                try await wait("回到预览") { model.viewMode == .reading && pane.window == nil }
+                try check(model.anchor == target && model.revision == revisionBeforeSwitch, "切换预览后阅读位置改变")
+                passed("侧栏切换保持位置")
                 model.coordinator.workspace.add(main.deletingLastPathComponent())
                 model.selectSidebar(.history)
                 try await shot("history")
@@ -462,20 +498,21 @@ struct ScenarioHost: ViewModifier {
                 try await press("diagram.unpin")
                 try await wait("取消固定") { model.pinned == nil }
 
-                passed("四套纸张")
+                passed("跟随系统与 IDE 主题")
                 model.navigate(doc.headings[0].id)
                 var samples: [Paper: Sample] = [:]
-                for (index, paper) in Paper.allCases.enumerated() {
+                let fixed = Paper.lightThemes + Paper.darkThemes
+                for (index, paper) in ([Paper.system] + fixed).enumerated() {
                     model.paperOverride = paper
                     samples[paper] = try await shot("paper-\(index)")
-                    try check(model.effectivePaper == paper && model.preferences.defaultPaper == .system, "纸张切换失败")
+                    try check(model.effectivePaper == paper && model.preferences.defaultPaper == .system, "主题切换失败")
                 }
-                guard let white = samples[.white], let warm = samples[.warm], let night = samples[.night] else {
-                    throw Failure("缺少纸张截图")
+                try check(Set(fixed.compactMap { samples[$0]?.digest }).count == fixed.count, "固定主题截图重复或缺失")
+                guard let light = Paper.lightThemes.compactMap({ samples[$0]?.meanLuma }).min(),
+                      let dark = Paper.darkThemes.compactMap({ samples[$0]?.meanLuma }).max() else {
+                    throw Failure("缺少主题截图")
                 }
-                try check(Set([white.digest, warm.digest, night.digest]).count == 3, "固定纸色截图相同")
-                try check(min(white.meanLuma, warm.meanLuma) - night.meanLuma >= 60,
-                          "夜读亮度未显著降低 · \(white.meanLuma), \(warm.meanLuma), \(night.meanLuma)")
+                try check(light - dark >= 60, "浅色与深色主题亮度差不足 · \(light), \(dark)")
                 passed("外部保存热更新")
                 let revision = model.revision
                 let marker = config.marker ?? UUID().uuidString
@@ -673,11 +710,11 @@ struct ScenarioHost: ViewModifier {
         try await wait("固定图形") { model.pinnedBlockID == block.id && element("diagram.inspector") != nil }
         model.clearDiagramFocus()
         window.appearance = NSAppearance(named: .darkAqua)
-        model.paperOverride = .night
+        model.paperOverride = .githubDark
         try await Task.sleep(for: .milliseconds(320))
         try await capture("18-pin-inspector", nil)
         window.appearance = nil
-        model.paperOverride = .white
+        model.paperOverride = .githubLight
         model.selectSidebar(.outline)
         try await resize(840, 640)
         try await wait("窄窗上下对照") { element("diagram.pinned.expand") != nil }

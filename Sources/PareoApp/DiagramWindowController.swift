@@ -169,7 +169,7 @@ private struct SessionDiagramDetail: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let paper: Paper = model.effectivePaper == .system ? (scheme == .dark ? .night : .white) : model.effectivePaper
+        let paper = model.effectivePaper.resolved(for: scheme)
         DiagramDetail(source: block.text, state: state, query: model.search ? model.query : "",
                       paper: paper, board: board, options: model.effectiveDiagramOptions,
                       detail: state, isPinned: model.pinnedBlockID == block.id, onPin: { model.togglePin(block) })

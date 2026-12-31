@@ -9,8 +9,8 @@
 | 当前实现 | 问题 | 下一版决策 |
 |---|---|---|
 | HStack + 条件插入 Outline；无文档时 ContentUnavailableView 与按钮分离 | 启动空态缺少继续工作的入口；目录只能服务当前文档 | 一个 Native Sidebar 可切换目录/文件/历史；冷启动直接打开，无历史展示极简空态，有历史恢复上次阅读 |
-| 4 个右方按钮（搜索、刷新、打开、设置）及左侧后退 | 所有功能权重相近；没有前进、模式、阅读外观或最近文件管理 | 领先侧栏与后退/前进、中间系统标题、尾端查找与 Aa；读/源/分栏、刷新、打开、设置全部归入系统菜单 |
-| 全局 @AppStorage 的 paper/font/width；preferredColorScheme 绑定 Paper | 通读暖纸/夜读可能意外影响标题栏和侧栏，所有窗口同时缩放 | 应用外观由系统控制；Paper 仅渲染画布，默认值与当前文档覆盖分离 |
+| 4 个右方按钮（搜索、刷新、打开、设置）及左侧后退 | 所有功能权重相近；没有前进、模式、阅读外观或最近文件管理 | 领先侧栏与后退/前进、中间系统标题、尾端查找、主题与 Aa；读/源/分栏、刷新、打开、设置全部归入系统菜单 |
+| 全局 @AppStorage 的 paper/font/width；preferredColorScheme 绑定 Paper | 切换文档主题可能意外影响标题栏和侧栏，所有窗口同时缩放 | 应用外观由系统控制；Paper 仅渲染画布，默认值与当前文档覆盖分离 |
 | LazyVStack 间距 18pt，全部块用一组 spacing | 标题、段落、表格没有阅读节奏；代码和图形工具各自抢视觉 | 一套块间距/内边距/字级 token，水平同边界 |
 | 每个 DiagramCard 常驻多枚控制和文字 Picker | 一屏数张图会变成多工具栏，图本身缩得太小 | 内联整图，选中或聚焦时浮出局部工具（不重排），双击打开独立图形窗口，明确固定时才打开 Inspector |
 | 打开失败保留旧文档，但错误条在底部；搜索 bar 条件出现 | 错误和忙状态会挤占阅读区域；无统一工具行 | 叠加式非阻塞状态提示与固定导航几何；切换文档时：正文永远先读 |
@@ -22,7 +22,7 @@
 
 | 区域 | 目标 |
 |---|---|
-| 标题/工具栏 | 系统 unified toolbar；不规定原生系统标题栏的实际高度；设计母版约 52pt。Leading：侧栏、后退/前进；Trailing：查找、Aa。默认五项（侧栏、后退、前进、查找、Aa）；其他通过菜单，用户可另行自定义 toolbar。窄窗由系统 overflow 收起低频动作。 |
+| 标题/工具栏 | 系统 unified toolbar；不规定原生系统标题栏的实际高度；设计母版约 52pt。默认六项从左到右为侧栏、后退、前进、查找、主题（`reader.theme`，SF Symbol `paintpalette`）、Aa。用户可以自定义工具栏。窄窗由系统 overflow 收起低频动作。 |
 | Sidebar | 236pt 默认，180–320pt 可拖动，关闭后 0；系统 sidebar background、源列表 selection。顶部仅当前导航来源标题和下拉选择（目录、文件、历史），不重复出现同一节点的两份列表。行高约 28–32，层级缩进 16pt，稳定行高。 |
 | Reader Canvas | 所有外部块共享内容栏左右边界。阅读 820、技术 1000、全宽（实际 viewport 减去 margin）；阅读默认，段落不另起一套缩进。大图、大表、长代码在块内滚动。边距 32pt，窄窗最小 20pt；上下 36/64pt。 |
 | Inspector | 默认隐藏；显式固定图形、查看信息才打开。320–480pt 可拖动；只在可保证正文可读时并排显示；宽度不足临时上下对照或独立图形窗口，恢复原锚点。 |
@@ -32,21 +32,19 @@
 
 ## 3. 视觉 token
 
-所有外壳颜色必须用系统动态语义：`NSColor.windowBackgroundColor`、`controlBackgroundColor`、`labelColor`、`secondaryLabelColor`、`separatorColor`、`controlAccentColor`、选中状态系统提供。App 自定义色限阅读纸、语法语义、图形配色。下表为 **sRGB 参考值**，固定主题仅在文档画布中使用，system 主题使用系统动态颜色。非活动窗口 selection 由系统处理，不自行写死蓝底白字。
+窗口、侧栏、设置和弹窗使用系统语义色。文档、源文和样本使用同一套 IDE 主题。「跟随系统」在浅色和深色下分别解析为 GitHub Light 和 GitHub Dark。以下为固定主题的 sRGB 值，完整色板见 [Theme.swift](../../Sources/PareoApp/Theme.swift)。
 
-| Token | 素白 | 暖纸 | 夜读 |
-|---|---|---|---|
-| paper | #FCFCFD | #F5F0E5 | #15171B |
-| ink / 正文 | #202124 | #2C2922 | #E7E9ED |
-| muted / 次级内容 | #62666D | #686050 | #A5ABB6 |
-| rule / 分隔 | #DADCE1 | #D8CFBD | #353A43 |
-| surface / 代码与轻填色 | #F1F3F5 | #EBE3D3 | #22262E |
-| link / 可操作内容 | #145BBB | #235B92 | #8AB9FF |
-| quote / 引用 | #637FAD | #8D7854 | #9BAEC9 |
-| search / 普通 | #FFE6A1 | #F4DB9A | #564C25 |
-| search / 当前 | #F5BD55 + 边界 | #E7A84E + 边界 | #855D25 + 高亮边界 |
+| 主题 | 背景 | 正文 |
+|---|---|---|
+| GitHub Light | #FFFFFF | #1F2328 |
+| Xcode Light | #FFFFFF | #000000 |
+| Solarized Light | #FDF6E3 | #40545B |
+| GitHub Dark | #0D1117 | #E6EDF3 |
+| One Dark Pro | #282C34 | #B3BAC8 |
+| Tokyo Night | #1A1B26 | #C0CAF5 |
+| Dracula | #282A36 | #F8F8F2 |
 
-- 状态：成功、失败、未知、兼容都必须有文字和符号，不能只靠颜色；错误只标局部内容，不染红整窗。正文/背景与次级文字/背景对比至少 4.5:1；大字/非文本可识别控件至少 3:1；分隔线装饰不当作焦点边框。系统 Increase Contrast、Reduce Transparency、Differentiate Without Color、Reduce Motion 服从系统。
+- 状态：成功、失败、未知、兼容都必须有文字和符号，不能只靠颜色；错误只标局部内容，不染红整窗。正文与背景对比度至少 7:1，次级文字与链接至少 4.5:1。大字/非文本可识别控件至少 3:1；分隔线装饰不当作焦点边框。系统 Increase Contrast、Reduce Transparency、Differentiate Without Color、Reduce Motion 服从系统。
 - 图形配色：保留跟随页面、青瓷、墨色、蓝图、原色。只改渲染图，不改变语义/边型/箭头。固定品牌色不是选中状态。禁止以透明图叠加在动态背景导致低对比；用户指定图颜色未达可读性时提供作者/增强对比选择，不暗改源文。
 - **空间节奏** 4、8、12、16、24、32、48pt；文件行与 toolbar action 对齐像素；角半径只用于内容块 6–8pt、稿中视觉组件不得遍地圆角卡片。代码、表格边线 1pt（Retina 对齐）；shadow 仅浮层与原生窗口，无拟物大投影。toolbar icon 以 SF Symbols 系统 weight 和 scale 为准。
 - **文字**：macOS UI 使用 `.system` / `NSFont.systemFont`，常规 13pt，侧栏标题 11–12pt semibold，二级 11–12pt，工具符号约 16pt；非装饰文本不小于 11pt。阅读字体默认 SF Pro（中文系统 fallback PingFang SC 等），正文 16pt，行高约 25pt（1.55×）；可选书籍衬线（系统 serif/中文明朝）与可读纯文本 mono（SF Mono）。不打包/拷贝 Apple 字体到仓库。不从 HTML CSS 直接移植字号或图标。
@@ -60,7 +58,8 @@
 | 标题栏与工具 | NSWindow + NSToolbar 或 SwiftUI WindowGroup/.toolbar；FocusedValues/Commands | 标题代理、原生窗口菜单、Tooltips、hover/pressed/disabled 正确；系统 overflow 不丢命令 |
 | Sidebar/树 | NSSplitViewController + NSOutlineView/NSTableView 或 NavigationSplitView + List/OutlineGroup | 键盘上下、左右折叠、选中/焦点独立、单击直接打开当前文件，折叠节点不修改文档 |
 | 搜索 | NSSearchField 或可聚焦 SwiftUI 搜索框 | \(current / total\)、⌘G/⇧⌘G、Esc、零结果、双向环绕；仅当前 revision 可跳转 |
-| 阅读外观 | 原生 NSPopover / .popover；分组选项、slider/stepper | 三主题 swatch + 跟随系统；字号数值、栏宽（阅读/技术/全宽）、恢复默认。预览与确认无额外全窗刷新 |
+| 阅读主题 | 独立调色板弹窗 | 跟随系统、三款浅色与四款深色 IDE 预览，支持设为默认和恢复默认 |
+| 阅读外观 | Aa 弹窗，原生分段控件与按钮 | 字体、字号和阅读栏宽，可单独恢复当前文档的排版 |
 | 设置 | SwiftUI Settings scene + 原生分类工具栏/TabView | General、Reading、Diagrams、Editing、Shortcuts、Storage；不同 pane 不堆在一张无界长表 |
 | 文档选择 | NSOpenPanel（多选，文件或另设打开文件夹） | 系统 Finder 路径、可拖放、最近位置；文件打不开不抹旧文档 |
 | 编辑 | NSDocument 或只在显式编辑时启用 NSTextView/TextKit 2；原生 UndoManager、markedText | 只读时不产生写操作；IME、选择、粘贴、撤销不触发整篇重载 |
@@ -86,13 +85,13 @@
 
 ### 03 阅读、源文与显式编辑
 
-默认阅读；文本可选、链接可交互。阅读/源文/分栏仅在 View 菜单（⌘1/2/3）中出现，不常驻模式选择条。进入源文或编辑才显示上下文控制。模式切换使用同一文档 session 与可逆锚点（稳定 blockID + source range + offset），保留正文/源文两种视图的选区和滚动。预览不是 HTML 导出；表格、代码、图片、数学/不支持语法均按共享 parser 的能力呈现，对不支持的内容保留原文与明确说明。
+默认阅读；文本可选、链接可交互。显示菜单保留 ⌘1/2/3。⌘R 切换预览与源文，分栏时返回阅读。⇧⌘R 重读当前文件。进入源文或编辑才显示上下文控制。模式切换使用同一文档 session 与可逆锚点（稳定 blockID + source range + offset），保留正文/源文两种视图的选区和滚动。预览不是 HTML 导出；表格、代码、图片、数学/不支持语法均按共享 parser 的能力呈现，对不支持的内容保留原文与明确说明。
 
 P1轻编辑：源文初始展示「只读」标签；明确「开始编辑」才开放 NSTextView 写入，提供文件权限检查/Save As。编辑时源文→右侧原生预览默认双向按源行/块匹配同步，而非滚动百分比；当某块高度尚未知时保留最近锚点、不来回抖动。同步可关，用户主动独立滚动后不抢夺控制。编辑默认显式 ⌘S，未保存的副本不能被 watcher 或 CLI 后续打开覆盖；切文档/关闭/退出，使用系统保存/放弃/取消。保留原 BOM、编码、换行及权限；不支持无损写回时要求另存，不自动转换。磁盘更改且本地 dirty：暂停自动重载，提供「重新读取（确认放弃）」「另存副本/继续编辑」；不自动覆盖、合并或强开冲突 UI。IME markedText 不提交预览，编辑结束在 revision-bound 后台 debounce 120–200ms；大文件逐段/明确延迟而非粘贴卡死。纯文本源码使用同一编辑入口，不把普通文件强制 Markdown 化。
 
 ### 04 阅读外观、缩放与视觉稳定
 
-`Aa` popover 仅三项主操作：纸色 / 字号 / 栏宽；图形设置在图形的上下文与 Settings。正文缩放范围 12–30pt（默认16）；每次 ±1pt，`⌘0` 恢复16，不改主题、图形比例或窗口大小。图形手动缩放通常为 25–400%，自动适宽可低于 25%。以视口中心/选中节点为变换中心，保住位置。源文字号独立或按设置同步，正文重排锚定当前行。系统窗口 zoom（绿色交通灯）与两者都独立。
+主题与 Aa 弹窗互斥。Aa 仅调整字体、字号与栏宽，图形配色在图形上下文和设置中调整。正文缩放范围 12–30pt（默认16）；每次 ±1pt，`⌘0` 恢复16，不改主题、图形比例或窗口大小。图形手动缩放通常为 25–400%，自动适宽可低于 25%。以视口中心/选中节点为变换中心，保住位置。源文字号独立或按设置同步，正文重排锚定当前行。系统窗口 zoom（绿色交通灯）与两者都独立。
 
 ### 05 图形阅读
 
@@ -104,7 +103,7 @@ P1轻编辑：源文初始展示「只读」标签；明确「开始编辑」才
 
 ### 07 Settings / 工作习惯
 
-General：启动行为（直接打开/显示最近/恢复上一会话；默认恢复上一会话）、默认只读、文件夹过滤、窗口标签/新窗。Reading：默认纸色、字体、字号、行高、阅读/技术/全宽、代码换行、链接行为；显示样本文本。Diagrams：默认布局与主题、适宽策略、缓存占用、清除。Editing（P1）：自动预览、同步滚动、缩进/软换行、显式保存。Shortcuts：按动作分组和搜索、录制、冲突提示、恢复选中/全部默认。Storage/Privacy：最近历史、缓存限制、清除历史/缓存彼此独立；不上传。系统快捷键不能被任意覆盖，用户配置既保留原 app 缩放默认也支持独立文档覆盖。
+General：启动行为（直接打开/显示最近/恢复上一会话；默认恢复上一会话）、默认只读、文件夹过滤、窗口标签/新窗。Reading：默认主题、字体、字号、行高、阅读/技术/全宽、代码换行、链接行为；显示标题、链接与代码高亮样本。Diagrams：默认布局与主题、适宽策略、缓存占用、清除。Editing（P1）：自动预览、同步滚动、缩进/软换行、显式保存。Shortcuts：按动作分组和搜索、录制、冲突提示、恢复选中/全部默认。Storage/Privacy：最近历史、缓存限制、清除历史/缓存彼此独立；不上传。系统快捷键不能被任意覆盖，用户配置既保留原 app 缩放默认也支持独立文档覆盖。
 
 ## 6. 技术路线与变更边界
 

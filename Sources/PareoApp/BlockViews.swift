@@ -79,6 +79,8 @@ struct CopyButton: View {
                 Image(systemName: feedback.copied ? "checkmark.circle.fill" : "doc.on.doc")
             }
             .foregroundStyle(feedback.copied ? paper.link : paper.muted)
+            .frame(minWidth: 24, minHeight: 24)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -363,13 +365,15 @@ struct BlockView: View, Equatable {
             if !block.continuesPrevious {
                 HStack {
                     Text(verbatim: language.isEmpty ? "代码" : language)
-                        .font(.system(size: 10, weight: .semibold)).lineLimit(1)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced)).lineLimit(1)
                     Spacer(minLength: 4)
                     CopyButton(text: completeCode, title: "复制代码", board: board ?? .general, paper: paper)
-                        .labelStyle(.iconOnly).font(.system(size: 14)).frame(width: 24, height: 24)
+                        .labelStyle(.iconOnly).font(.system(size: 14))
                 }
                 .foregroundStyle(paper.muted)
-                .padding(.leading, 14).padding(.trailing, 10).padding(.top, 6)
+                .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 4)
+                .background(paper.elevatedSurface)
+                paper.rule.frame(height: 1)
             }
             if codeWrap {
                 codeBody
@@ -378,7 +382,7 @@ struct BlockView: View, Equatable {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(paper.surface, in: outline)
+        .background(paper.surface).clipShape(outline)
         .overlay { outline.strokeBorder(paper.rule, lineWidth: 1) }
     }
 
@@ -425,7 +429,7 @@ struct BlockView: View, Equatable {
             .font(.system(size: codeSize, design: .monospaced))
             .fixedSize(horizontal: !codeWrap, vertical: true)
             .textSelection(.enabled)
-            .padding(.horizontal, 14).padding(.top, 4).padding(.bottom, 14)
+            .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 14)
     }
 
     var completeCode: String {
@@ -436,19 +440,7 @@ struct BlockView: View, Equatable {
     private func codeText(_ source: String, language: String) -> AttributedString {
         // Markdown 包含结束围栏前的换行。显示时去掉一行留白，复制仍保留原文。
         let display = source.last == "\n" && !query.contains("\n") ? String(source.dropLast()) : source
-        var output = AttributedString()
-        for token in Syntax.tokens(display, language: language) {
-            var fragment = AttributedString(token.text)
-            switch token.kind {
-            case .keyword: fragment.foregroundColor = paper.syntaxKeyword
-            case .string: fragment.foregroundColor = paper.syntaxString
-            case .comment: fragment.foregroundColor = paper.syntaxComment
-            case .number: fragment.foregroundColor = paper.syntaxNumber
-            case .plain: break
-            }
-            output += fragment
-        }
-        return output
+        return paper.highlightedCode(display, language: language)
     }
 
     private var table: some View {
@@ -500,8 +492,8 @@ struct BlockView: View, Equatable {
     }
 
     private func tableRow(_ row: Int, widths: [CGFloat], active: TableHit?) -> some View {
-        let background = row == 0 ? paper.tableHeaderBackground
-            : (row.isMultiple(of: 2) ? paper.tableStripeBackground : paper.background)
+        let background = row == 0 ? paper.elevatedSurface
+            : (row.isMultiple(of: 2) ? paper.surface.opacity(0.55) : paper.background)
         return HStack(alignment: .top, spacing: 0) {
             ForEach(widths.indices, id: \.self) { column in
                 let cells = block.rows[row]
@@ -515,7 +507,9 @@ struct BlockView: View, Equatable {
             }
         }
         .background(background)
-        .overlay(alignment: .bottom) { paper.rule.frame(height: 1) }
+        .overlay(alignment: .bottom) {
+            if row < block.rows.count - 1 { paper.rule.frame(height: 1) }
+        }
     }
 
     func attributed(_ runs: [Run], baseSize: Double? = nil, baseWeight: Font.Weight = .regular,
@@ -527,7 +521,10 @@ struct BlockView: View, Equatable {
             let weight: Font.Weight = run.style.contains(.bold) && baseWeight == .regular ? .bold : baseWeight
             let font = Font.system(size: baseSize ?? size, weight: weight, design: code ? .monospaced : family.design)
             text.font = run.style.contains(.italic) ? font.italic() : font
-            if code { text.backgroundColor = paper.inlineCodeBackground }
+            if code {
+                text.foregroundColor = paper.inlineCodeInk
+                text.backgroundColor = paper.inlineCodeBackground
+            }
             if run.style.contains(.strike) { text.strikethroughStyle = .single }
             if let path = run.link { text.link = Reader.resolveLink(path, relativeTo: document.url) }
             total += text

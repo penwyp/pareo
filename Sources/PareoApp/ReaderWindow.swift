@@ -20,7 +20,7 @@ struct ReaderWindow: View {
     }
 
     private var paper: Paper {
-        model.effectivePaper == .system ? (scheme == .dark ? .night : .white) : model.effectivePaper
+        model.effectivePaper.resolved(for: scheme)
     }
 
     var body: some View {
@@ -92,11 +92,14 @@ struct ReaderWindow: View {
                 }
             }
             .overlay(alignment: .topTrailing) { notices.padding(.trailing, 24).padding(.top, model.search ? 72 : 10) }
-            // A customized toolbar may no longer contain Aa. Keep the menu's anchor available.
+            // The menu commands also work when either toolbar item has been removed.
             .overlay(alignment: .topTrailing) {
-                Color.clear.frame(width: 1, height: 1)
-                    .popover(isPresented: $model.showAppearance) { AppearancePopover(model: model) }
-                    .padding(.trailing, 32)
+                HStack(spacing: 32) {
+                    Color.clear.frame(width: 1, height: 1)
+                        .popover(isPresented: $model.showTheme) { ThemePopover(model: model) }
+                    Color.clear.frame(width: 1, height: 1)
+                        .popover(isPresented: $model.showAppearance) { AppearancePopover(model: model) }
+                }.padding(.trailing, 32)
             }
             .overlay(alignment: .bottom) {
                 if let toast = model.toast {
@@ -156,6 +159,12 @@ struct ReaderWindow: View {
         ToolbarItem(id: "reader.find", placement: .primaryAction) {
             Button("查找", systemImage: "magnifyingglass", action: model.beginSearch)
                 .help(commands.help(.find)).accessibilityIdentifier("reader.find")
+        }
+        ToolbarItem(id: "reader.theme", placement: .primaryAction) {
+            Button("主题", systemImage: "paintpalette") { model.toolbarTheme.toggle() }
+                .help(commands.help(.theme)).accessibilityLabel("阅读主题")
+                .accessibilityIdentifier("reader.theme")
+                .popover(isPresented: $model.toolbarTheme) { ThemePopover(model: model) }
         }
         ToolbarItem(id: "reader.appearance", placement: .primaryAction) {
             Button("Aa") { model.toolbarAppearance.toggle() }

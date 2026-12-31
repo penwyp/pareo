@@ -42,12 +42,12 @@ struct WaveBPlainTests {
         #expect(level("12:00 WARN") == .warning && level("WARNING memory") == .warning)
         #expect(level("ERROR job failed") == .error && level("FATAL after WARN") == .error)
         #expect(level("INFO healthy") == nil)
-        for paper in [Paper.white, .warm, .night] {
+        for paper in Paper.lightThemes + Paper.darkThemes {
             let warning = LogLevel.warning.colors(paper), error = LogLevel.error.colors(paper)
-            #expect(hex(warning.ink) == (paper == .night ? 0xf2c97d : 0x92621f))
-            #expect(hex(warning.background) == (paper == .night ? 0x3b3118 : 0xfff2cd))
-            #expect(hex(error.ink) == (paper == .night ? 0xf59a9a : 0xa53a32))
-            #expect(hex(error.background) == (paper == .night ? 0x3e2022 : 0xfde7e5))
+            #expect(hex(warning.ink) == (paper.isDarkTheme ? 0xf2c97d : 0x92621f))
+            #expect(hex(warning.background) == (paper.isDarkTheme ? 0x3b3118 : 0xfff2cd))
+            #expect(hex(error.ink) == (paper.isDarkTheme ? 0xf59a9a : 0xa53a32))
+            #expect(hex(error.background) == (paper.isDarkTheme ? 0x3e2022 : 0xfde7e5))
         }
     }
 
@@ -75,7 +75,7 @@ struct WaveBPlainTests {
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.orderOut(nil); window.contentViewController = nil; window.close() }
-        window.contentViewController = NSHostingController(rootView: PlainTextView(model: model, paper: .white)
+        window.contentViewController = NSHostingController(rootView: PlainTextView(model: model, paper: .githubLight)
             .frame(width: size.width, height: size.height)
             .environment(\.accessibilityEnabled, true))
         window.setContentSize(size)
@@ -130,7 +130,7 @@ struct WaveBPlainTests {
         #expect(pane.firstVisibleLine == 51)
         #expect(text.visibleRows().prefix(2).compactMap(\.level) == [.warning, .error])
         let error = try attributes(at: plain.lineStarts[51])
-        #expect(error[.foregroundColor] as? NSColor == LogLevel.error.colors(.white).ink)
+        #expect(error[.foregroundColor] as? NSColor == LogLevel.error.colors(.githubLight).ink)
 
         model.beginSearch()
         model.query = "WARN"
@@ -142,7 +142,7 @@ struct WaveBPlainTests {
         #expect(text.visibleRows().contains { $0.line == 51 })
         let current = try attributes(at: plain.lineStarts[50] + 3)
         #expect(current[.underlineStyle] as? Int == NSUnderlineStyle.thick.rawValue)
-        #expect(current[.backgroundColor] as? NSColor == NSColor(Paper.white.searchCurrent))
+        #expect(current[.backgroundColor] as? NSColor == NSColor(Paper.githubLight.searchCurrent))
         model.moveMatch(1)
         try await settle()
         #expect(text.visibleRows().contains { $0.line == 161 })

@@ -810,7 +810,7 @@ struct AppE2ETests {
         #expect(largeStats.wordCount == 3 && largeStats.characterCount == 1_100_002)
         #expect(f.element("status.stats") == nil)
         func view(_ block: Block, _ query: String = "", _ hit: Int? = nil) -> BlockView {
-            BlockView(block: block, document: doc, size: 16, paper: .white, query: query, currentHit: hit,
+            BlockView(block: block, document: doc, size: 16, paper: .githubLight, query: query, currentHit: hit,
                       cache: model.cache, board: f.board)
         }
         let h1 = view(try #require(doc.headings.first))
@@ -829,18 +829,23 @@ struct AppE2ETests {
         let split = try #require(index.splitListMarker(lists[2].runs))
         #expect(split.marker == "1. " && split.bodyHit == 1 && split.markerHit == nil)
         let colors = index.listText(split).body.runs.compactMap(\.backgroundColor)
-        #expect(colors == [Paper.white.searchNormal, Paper.white.searchCurrent])
+        #expect(colors == [Paper.githubLight.searchNormal, Paper.githubLight.searchCurrent])
         let prefix = view(lists[2], "1", 0)
         #expect(prefix.splitListMarker(lists[2].runs)?.markerHit == 0)
         let across = view(lists[2], ". 第", 0)
         let marked = across.listText(try #require(across.splitListMarker(lists[2].runs)))
         #expect(marked.marker.runs.last?.backgroundColor == marked.body.runs.first?.backgroundColor)
-        #expect(marked.body.runs.first?.backgroundColor == Paper.white.searchCurrent)
+        #expect(marked.body.runs.first?.backgroundColor == Paper.githubLight.searchCurrent)
         let appearance = f.window.effectiveAppearance.name
         for paper in Paper.allCases {
             model.paperOverride = paper
             try await f.snapshot("paper-\(paper.rawValue)")
             #expect(f.window.effectiveAppearance.name == appearance)
+            if paper != .system {
+                let scroll = try #require(model.scrollView)
+                #expect(scroll.appearance?.name == (paper.isDarkTheme ? .darkAqua : .aqua))
+                #expect(scroll.scrollerKnobStyle == (paper.isDarkTheme ? .light : .dark))
+            }
             #expect(model.preferences.defaultPaper == .system)
         }
         #expect(f.element("image.missing") != nil)
@@ -868,10 +873,10 @@ struct AppE2ETests {
         #expect(feedback.copy(code.completeCode, to: f.board).string(forType: .string) == code.completeCode)
         try await Self.wait("复制反馈自动消失") { !feedback.copied }
         let state = DiagramPresentation(cache: model.cache)
-        f.mount(DiagramCard(source: "flowchart LR\nA --> B", state: state, paper: .white).environment(\.colorScheme, .dark))
+        f.mount(DiagramCard(source: "flowchart LR\nA --> B", state: state, paper: .githubLight).environment(\.colorScheme, .dark))
         for palette in DiagramPalette.allCases {
             model.preferences.diagramPalette = palette
-            f.mount(DiagramCard(source: "flowchart TD\nA --> B", state: state, paper: .white,
+            f.mount(DiagramCard(source: "flowchart TD\nA --> B", state: state, paper: .githubLight,
                                 options: model.effectiveDiagramOptions).environment(\.colorScheme, .dark))
             try await Self.wait(palette.title) { state.requested?.palette == palette && state.result?.data != nil }
             #expect(state.requested?.dark == false)
@@ -966,22 +971,51 @@ struct AppE2ETests {
         defer { f.close() }
         let other = ReaderModel(coordinator: model.coordinator)
         #expect(model.effectiveFontSize == 16)
+        f.mount(ThemePopover(model: model))
+        try await f.press("theme.Solarized Light")
+        #expect(model.effectivePaper == .solarizedLight && other.effectivePaper == .system)
+        try await f.press("theme.跟随系统")
+        #expect(model.paperOverride == nil)
+        #expect(f.element("theme.setDefault")?.isAccessibilityEnabled?() == false)
+        #expect(f.element("theme.reset")?.isAccessibilityEnabled?() == false)
+        try await f.press("theme.Solarized Light")
+        try await f.snapshot("theme")
+        try await f.press("theme.setDefault")
+        #expect(model.paperOverride == nil && other.effectivePaper == .solarizedLight)
+        #expect(model.toast?.message == "已设为默认主题")
+        try await f.press("theme.Tokyo Night")
+        #expect(model.effectivePaper == .tokyoNight && other.effectivePaper == .solarizedLight)
+        model.preferences.defaultPaper = .tokyoNight
+        try await f.settle()
+        #expect(f.element("theme.setDefault")?.isAccessibilityEnabled?() == false)
+        #expect(f.element("theme.reset")?.isAccessibilityEnabled?() == true)
+        model.preferences.defaultPaper = .solarizedLight
         f.mount(AppearancePopover(model: model))
-        try await f.press("paper.暖纸")
-        #expect(model.effectivePaper == .warm && other.effectivePaper == .system)
         try await f.press("font.increase")
+        #expect(f.element("theme.Tokyo Night") == nil)
         #expect(model.effectiveFontSize == 17 && other.effectiveFontSize == 16)
         try await f.press("font.decrease")
         #expect(model.effectiveFontSize == 16)
         try await f.press("font.decrease")
-        let widths = try #require(f.views(NSSegmentedControl.self).first)
+        let segments = f.views(NSSegmentedControl.self)
+        let fonts = try #require(segments.first { $0.accessibilityIdentifier() == "appearance.fontFamily" })
+        #expect(fonts.segmentCount == 3 && fonts.selectedSegment == 0)
+        fonts.selectedSegment = 1
+        #expect(fonts.sendAction(fonts.action, to: fonts.target))
+        #expect(model.effectiveFontFamily == .serif && other.effectiveFontFamily == .sans)
+        let widths = try #require(segments.first { $0.accessibilityIdentifier() == "appearance.width" })
         #expect(widths.segmentCount == 3 && widths.selectedSegment == 0)
         widths.selectedSegment = 1
         #expect(widths.sendAction(widths.action, to: widths.target))
         #expect(model.effectiveColumnWidth == .technical && other.effectiveColumnWidth == .reading)
         try await f.snapshot("appearance")
         try await f.press("appearance.reset")
-        #expect(!model.hasAppearanceOverride && model.effectiveFontSize == 16)
+        #expect(!model.hasTypographyOverride && model.effectiveFontSize == 16)
+        #expect(model.effectiveFontFamily == .sans && model.effectiveColumnWidth == .reading)
+        #expect(model.paperOverride == .tokyoNight)
+        f.mount(ThemePopover(model: model))
+        try await f.press("theme.reset")
+        #expect(!model.hasAppearanceOverride && model.effectivePaper == .solarizedLight)
         let disk = model.cache
         let before = await disk.stats()
         #expect(before.count == 0 && before.bytes == 0)
@@ -996,7 +1030,6 @@ struct AppE2ETests {
         let cleared = await disk.stats()
         #expect(cleared.count == 0 && cleared.bytes == 0)
         model.coordinator.settingsPane = .reading
-        model.preferences.defaultPaper = .warm
         try await f.snapshot("settings-reading")
         #expect(f.element("settings.preview") != nil)
         model.preferences.defaultPaper = .system
@@ -1026,13 +1059,13 @@ struct AppE2ETests {
         let names = try #require(result["screenshots"] as? [String])
         let luma = try #require(result["meanLuma"] as? [String: Double])
         let digests = try #require(result["digest"] as? [String: String])
-        let fixed = (1...3).map { "e2e-paper-\($0).png" }
-        #expect(Set(fixed.compactMap { digests[$0] }).count == 3)
-        let night = try #require(luma[fixed[2]])
-        for name in fixed.prefix(2) {
-            let light = try #require(luma[name])
-            #expect(light - night >= 60)
-        }
+        let fixed = (1...7).map { "e2e-paper-\($0).png" }
+        #expect(Set(fixed.compactMap { digests[$0] }).count == 7)
+        let levels = try fixed.map { try #require(luma[$0]) }
+        let light = try #require(levels.prefix(3).min())
+        let dark = try #require(levels.suffix(4).max())
+        #expect(light - dark >= 60)
+        #expect(steps.contains { ($0["name"] as? String)?.contains("⌘R") == true })
         #expect(names.contains("e2e-paper-0.png"))
         for name in names {
             let url = screenshots.appendingPathComponent((name as NSString).lastPathComponent)

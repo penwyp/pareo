@@ -40,13 +40,26 @@ struct ReaderHost: NSViewRepresentable {
     }
 }
 
+extension NSScrollView {
+    func applyDocumentAppearance(_ paper: Paper) {
+        let dark = paper.isDarkTheme
+        let name: NSAppearance.Name = dark ? .darkAqua : .aqua
+        if appearance?.name != name { appearance = NSAppearance(named: name) }
+        let knob: NSScroller.KnobStyle = dark ? .light : .dark
+        if scrollerKnobStyle != knob { scrollerKnobStyle = knob }
+    }
+}
+
 struct ScrollHost: NSViewRepresentable {
     let model: ReaderModel
+    let paper: Paper
     final class Probe: NSView {
         weak var model: ReaderModel?
+        var paper = Paper.system
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if window != nil, let model, let scroll = enclosingScrollView {
+                scroll.applyDocumentAppearance(paper)
                 model.scrollView = scroll
                 model.viewport.attach(scroll, position: model.position)
             }
@@ -55,9 +68,13 @@ struct ScrollHost: NSViewRepresentable {
     func makeNSView(context: Context) -> Probe {
         let view = Probe()
         view.model = model
+        view.paper = paper
         return view
     }
-    func updateNSView(_ view: Probe, context: Context) {}
+    func updateNSView(_ view: Probe, context: Context) {
+        view.paper = paper
+        view.enclosingScrollView?.applyDocumentAppearance(paper)
+    }
 }
 
 struct LineTarget: NSViewRepresentable {

@@ -100,6 +100,7 @@ struct QuickOpenView: View {
     @StateObject private var index = QuickOpenIndex()
     @State private var input = ""
     @State private var selected = 0
+    @State private var hovered: URL?
 
     init(model: ReaderModel) {
         self.model = model
@@ -110,6 +111,7 @@ struct QuickOpenView: View {
         Binding(get: { input }, set: { text in
             input = text
             selected = 0
+            hovered = nil
             index.search(text)
         })
     }
@@ -169,7 +171,7 @@ struct QuickOpenView: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 13)
                 .frame(width: min(650, proxy.size.width - 32), height: height)
-                .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color(nsColor: .separatorColor)) }
                 .shadow(color: .black.opacity(0.16), radius: 16, y: 6)
                 .padding(.top, min(66, (proxy.size.height - height) / 2))
@@ -203,6 +205,8 @@ struct QuickOpenView: View {
             ScrollView {
                 LazyVStack(spacing: 5) {
                     ForEach(Array(index.results.enumerated()), id: \.element.id) { i, item in
+                        let highlight = i == selected ? Color.accentColor.opacity(0.15) :
+                            Color.primary.opacity(hovered == item.url ? 0.06 : 0)
                         Button { model.clickQuickResult(item.url) } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: "doc").foregroundStyle(.secondary)
@@ -215,9 +219,13 @@ struct QuickOpenView: View {
                                 if item.isOpen { Text("已打开").font(.caption).foregroundStyle(.secondary) }
                                 if i == selected { Text("↩ 打开").font(.caption) }
                             }.padding(.horizontal, 10).frame(height: 53).contentShape(Rectangle())
-                                .background(Color.accentColor.opacity(i == selected ? 0.15 : 0), in: RoundedRectangle(cornerRadius: 6))
+                                .background(highlight, in: RoundedRectangle(cornerRadius: 6))
                         }
                         .buttonStyle(.plain).id(i).help(item.url.path)
+                        .onHover { inside in
+                            if inside { hovered = item.url }
+                            else if hovered == item.url { hovered = nil }
+                        }
                         .accessibilityAddTraits(i == selected ? .isSelected : [])
                         .accessibilityIdentifier("quick.item.\(i)")
                     }

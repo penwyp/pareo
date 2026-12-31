@@ -53,7 +53,7 @@ struct WaveBDiagramTests {
         let state = DiagramPresentation(cache: cache, zoomPolicy: .reader)
         let tall = "flowchart TD\nA --> B --> C --> D --> E --> F --> G"
         let window = mount(ScrollView {
-            DiagramCard(source: tall, onPin: {}, state: state, paper: .white)
+            DiagramCard(source: tall, onPin: {}, state: state, paper: .githubLight)
             Text("正文继续").accessibilityIdentifier("following")
         }, size: CGSize(width: 820, height: 800))
         defer { window.close() }
@@ -90,7 +90,7 @@ struct WaveBDiagramTests {
         let other = DiagramRequest(source: source, dark: false, width: 800, automatic: true, palette: .auto)
         _ = await cache.render(other)
         let state = DiagramPresentation(cache: cache, zoomPolicy: .reader)
-        let window = mount(DiagramCard(source: "not a diagram", state: state, paper: .white))
+        let window = mount(DiagramCard(source: "not a diagram", state: state, paper: .githubLight))
         defer { window.close() }
         try await wait("诊断卡片") { ReaderAccessibility.element("diagram.retry", in: window) != nil }
         #expect(state.result?.data == nil && state.result?.diagnostics.isEmpty == false)
@@ -208,15 +208,15 @@ struct WaveBDiagramTests {
     @Test func cacheIdentityLabelProtectionAndCanvasSearch() async throws {
         _ = NSApplication.shared
         let request: (Paper) -> DiagramRequest = { paper in
-            DiagramRequest(source: source, dark: paper == .night, width: 256, automatic: false,
+            DiagramRequest(source: source, dark: paper.isDarkTheme, width: 256, automatic: false,
                            palette: .auto, paper: paper)
         }
-        let keys = [Paper.white, .warm, .night].map(request)
+        let keys = [Paper.githubLight, .solarizedLight, .githubDark].map(request)
         #expect(Set(keys.map(\.filename)).count == 3)
         #expect(Set(keys.map { $0.theme.fingerprint }).count == 3)
         let state = DiagramPresentation(cache: DiagramCache(), automatic: false, zoomPolicy: .reader)
         state.resize(90)
-        await state.load(request(.warm))
+        await state.load(request(.solarizedLight))
         let chart = try #require(state.result)
         let width = try #require(chart.pageWidth)
         #expect(state.scale * width <= 90)

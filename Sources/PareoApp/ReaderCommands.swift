@@ -116,6 +116,14 @@ struct ReaderCommands: Commands {
         item(.endEdit, enabled: ready && model?.isEditing == true) { model?.endEditing() }
     }
 
+    private var toggleSourcePreviewTitle: String {
+        if model?.isEditing == true { return "结束编辑并返回阅读" }
+        if model?.viewMode == .reading {
+            return model?.plainText != nil ? "查看源文" : "查看原始 Markdown"
+        }
+        return "返回阅读预览"
+    }
+
     @ViewBuilder private var viewCommands: some View {
         let sidebar = model?.sidebarVisible == true
         item(.toggleSidebar, title: sidebar ? "隐藏侧栏" : "显示侧栏", enabled: model != nil) {
@@ -131,6 +139,10 @@ struct ReaderCommands: Commands {
             choice(.reading, selected: documentOpen && model?.viewMode == .reading) { model?.setViewMode(.reading) }
             choice(.source, selected: documentOpen && model?.viewMode == .source) { model?.setViewMode(.source) }
             choice(.split, selected: documentOpen && model?.viewMode == .split) { model?.setViewMode(.split) }
+            item(.toggleSourcePreview, title: toggleSourcePreviewTitle,
+                 enabled: model?.allowsReaderShortcuts == true && model?.busy == false) {
+                model?.toggleSourcePreview()
+            }
         }.disabled(!documentOpen || model?.busy == true)
         Divider()
         zoomCommands
@@ -139,6 +151,10 @@ struct ReaderCommands: Commands {
             width(.technicalWidth, .technical)
             width(.fullWidth, .full)
         }.disabled(!documentOpen)
+        item(.theme, enabled: documentOpen) {
+            if model?.isFocusMode == true { model?.toggleFocusMode() }
+            model?.showTheme = true
+        }
         item(.appearance, enabled: documentOpen) {
             if model?.isFocusMode == true { model?.toggleFocusMode() }
             model?.showAppearance = true

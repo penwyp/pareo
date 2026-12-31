@@ -18,7 +18,7 @@ struct WelcomeView: View {
                         .frame(maxWidth: .infinity, minHeight: geometry.size.height)
                 }
             }
-        }.background(Color(nsColor: .textBackgroundColor))
+        }.background(Color(nsColor: .windowBackgroundColor))
         .task(id: model.recentDocuments.map(\.url)) { await model.recents.refreshMissing() }
     }
 
@@ -27,10 +27,9 @@ struct WelcomeView: View {
             Text("打开一份文档").font(.system(size: 26, weight: .semibold))
             Text("Markdown、文本、日志与 Mermaid。文件保持在原处。")
                 .font(.system(size: 15)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.top, 14)
-            Button { model.choose() } label: {
-                Label("打开文档…  \(model.coordinator.commands.label(for: .open))", systemImage: "folder")
-                    .frame(width: 214, height: 30)
-            }.buttonStyle(WelcomeButton()).accessibilityIdentifier("welcome.open")
+            Button("打开文档…  \(model.coordinator.commands.label(for: .open))", systemImage: "folder") { model.choose() }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .accessibilityIdentifier("welcome.open")
                 .keyboardShortcut(.defaultAction).padding(.top, 28)
             Button("打开文件夹…", action: model.chooseFolder)
                 .buttonStyle(.link).padding(.top, 16).accessibilityIdentifier("welcome.folder")
@@ -51,9 +50,8 @@ struct WelcomeView: View {
                         .font(.system(size: 12)).foregroundStyle(.secondary)
                 }.lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
-                Button { model.openRecent(item) } label: {
-                    Text("继续").frame(width: 108, height: 30)
-                }.buttonStyle(WelcomeButton()).keyboardShortcut(.defaultAction)
+                Button("继续") { model.openRecent(item) }
+                    .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
                     .disabled(model.recents.missingURLs.contains(item.url)).accessibilityIdentifier("welcome.resume")
             }
             .padding(.horizontal, 20).frame(height: 94)
@@ -87,15 +85,6 @@ struct WelcomeView: View {
                 Button("所有历史…") { model.selectSidebar(.history) }.accessibilityIdentifier("welcome.history")
             }.buttonStyle(.link)
         }
-    }
-}
-
-private struct WelcomeButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 13, weight: .medium)).foregroundStyle(.white)
-            .background(Color.accentColor.opacity(configuration.isPressed ? 0.8 : 1),
-                        in: RoundedRectangle(cornerRadius: 6))
-            .contentShape(Rectangle())
     }
 }
 #endif

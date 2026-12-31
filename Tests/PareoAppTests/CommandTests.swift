@@ -17,6 +17,10 @@ import PareoCore
             }
         }
         #expect(commands.shortcut(for: .quickOpen) == KeyboardShortcut("k"))
+        #expect(commands.shortcut(for: .toggleSourcePreview) == KeyboardShortcut("r"))
+        #expect(commands.menuShortcut(for: .toggleSourcePreview, enabled: true, textFocus: true) == KeyboardShortcut("r"))
+        #expect(commands.shortcut(for: .reload) == KeyboardShortcut("r", modifiers: [.shift, .command]))
+        #expect(commands.actions(in: .reading).contains(.theme) && commands.shortcut(for: .theme) == nil)
         #expect(!ActionID.allCases.contains { commands.shortcut(for: $0) == KeyboardShortcut("p") })
         #expect(commands.label(for: .focus) == "⇧⌘↩")
         #expect(commands.label(for: .copyPath) == "⌥⌘C")
@@ -55,7 +59,7 @@ import PareoCore
         let restored = CommandRegistry(defaults: defaults)
         #expect(restored.help(.quickOpen) == "快速打开… ⌘F")
         #expect(restored.label(for: .find) == "⌘K")
-        #expect(restored.label(for: .reload) == "⌘R")
+        #expect(restored.label(for: .reload) == "⇧⌘R")
         #expect(restored.reset(.find) == .inUse(.quickOpen))
         #expect(restored.reset(category: .reading) == nil)
         #expect(!restored.isModified(.back))

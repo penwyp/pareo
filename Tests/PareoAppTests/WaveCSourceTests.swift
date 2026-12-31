@@ -48,7 +48,7 @@ struct WaveCSourceEditorTests {
             window.close()
         }
         window.contentViewController = NSHostingController(rootView:
-            SourceWorkspace(model: model, paper: .white, available: size.width) { Color.clear }
+            SourceWorkspace(model: model, paper: .githubLight, available: size.width) { Color.clear }
                 .frame(width: size.width, height: size.height))
         window.setContentSize(size)
         window.orderFrontRegardless()
@@ -65,6 +65,94 @@ struct WaveCSourceEditorTests {
         try #require(condition(), sourceLocation: sourceLocation)
     }
 
+    private func attributes(in text: SourceTextView, at offset: Int) throws -> [NSAttributedString.Key: Any] {
+        let layout = try #require(text.textLayoutManager)
+        let start = try #require(layout.location(layout.documentRange.location, offsetBy: offset))
+        var result = [NSAttributedString.Key: Any]()
+        layout.enumerateRenderingAttributes(from: start, reverse: false) { _, attributes, range in
+            if layout.offset(from: range.location, to: start) >= 0 { result = attributes }
+            return false
+        }
+        return result
+    }
+
+    @Test func markdownAndFencedCodeUseRenderingColorsOnly() async throws {
+        let source = """
+        # Heading
+        > 引言
+        ---
+        - [x] 🦊 `needle` [标签](https://example.org) **bold** __strong__
+        1. `needle`
+        ```swift extra
+        let title: ReaderModel = make("字", 42) // note
+        ```
+        ~~~yaml
+        name: "value"
+        ~~~
+        # Final
+        """
+        try await withSource(source) { model, pane in
+            let text = pane.textView, paper = pane.paper
+            @MainActor func check(_ sample: String, _ foreground: Color, background: Color? = nil,
+                                  sourceLocation: SourceLocation = #_sourceLocation) throws {
+                let offset = (text.string as NSString).range(of: sample).location
+                try #require(offset != NSNotFound, sourceLocation: sourceLocation)
+                let style = try attributes(in: text, at: offset)
+                #expect(style[.foregroundColor] as? NSColor == NSColor(foreground), sourceLocation: sourceLocation)
+                #expect(style[.backgroundColor] as? NSColor == background.map { NSColor($0) }, sourceLocation: sourceLocation)
+                #expect(style[.font] == nil, sourceLocation: sourceLocation)
+            }
+            try check("Heading", paper.link)
+            try check("引言", paper.quoteBar)
+            try check("---", paper.muted)
+            try check("[x]", paper.syntaxKeyword)
+            try check("1.", paper.syntaxKeyword)
+            try check("needle", paper.inlineCodeInk, background: paper.inlineCodeBackground)
+            try check("标签", paper.link)
+            try check("https", paper.syntaxString)
+            try check("bold", paper.syntaxType)
+            try check("strong", paper.syntaxType)
+            try check("```swift", paper.syntaxComment)
+            try check("let", paper.syntaxKeyword)
+            try check("ReaderModel", paper.syntaxType)
+            try check("make", paper.syntaxFunction)
+            try check("字", paper.syntaxString)
+            try check("42", paper.syntaxNumber)
+            try check("note", paper.syntaxComment)
+            try check("~~~yaml", paper.syntaxComment)
+            try check("name", paper.syntaxProperty)
+            try check("~~~\n", paper.syntaxComment)
+            try check("Final", paper.link)
+            #expect(text.visibleRows().allSatisfy { $0.frame.height == 27 })
+
+            model.beginSearch()
+            model.query = "needle"
+            await model.refreshSearch(debounce: false)
+            try await waitUntil { model.plainMatch != nil && pane.visibleAnchor != nil }
+            try check("needle", paper.ink, background: paper.searchCurrent)
+            try check("needle`\n```", paper.ink, background: paper.searchNormal)
+            model.endSearch()
+            model.preferences.allowEditing = true
+            model.beginEditing()
+            model.setViewMode(.source)
+            try await waitUntil { text.isEditable && pane.visibleAnchor != nil }
+            let insertion = (text.string as NSString).range(of: "let title").location
+            text.insertText("var x\n", replacementRange: NSRange(location: insertion, length: 0))
+            text.paint(text.visibleRows())
+            try check("var", paper.syntaxKeyword)
+            try check("name", paper.syntaxProperty)
+            text.insertText("", replacementRange: (text.string as NSString).range(of: "var x\n"))
+            let opening = (text.string as NSString).range(of: "```")
+            text.insertText("", replacementRange: opening)
+            text.paint(text.visibleRows())
+            try check("let", paper.ink)
+            text.insertText("```", replacementRange: NSRange(location: opening.location, length: 0))
+            text.paint(text.visibleRows())
+            try check("let", paper.syntaxKeyword)
+            #expect(text.string == source)
+        }
+    }
+
     @Test func readOnlySelectionFindJumpAndDirectionalScroll() async throws {
         var rows = (1...140).map { "# 标题 \($0)" }
         rows[2] = String(repeating: "source ", count: 100)
@@ -73,21 +161,11 @@ struct WaveCSourceEditorTests {
         let source = rows.joined(separator: "\r\n")
         try await withSource(source) { model, pane in
             let text = pane.textView
-            let layout = try #require(text.textLayoutManager)
-            func attributes(at offset: Int) throws -> [NSAttributedString.Key: Any] {
-                let start = try #require(layout.location(layout.documentRange.location, offsetBy: offset))
-                var result = [NSAttributedString.Key: Any]()
-                layout.enumerateRenderingAttributes(from: start, reverse: false) { _, attributes, range in
-                    if layout.offset(from: range.location, to: start) >= 0 { result = attributes }
-                    return false
-                }
-                return result
-            }
             #expect(pane.gutter.bounds.width == 70)
             #expect(text.visibleRows().first?.frame.height == 27)
             #expect(text.isSelectable && !text.isEditable)
-            let heading = try attributes(at: 0)
-            #expect(heading[.foregroundColor] as? NSColor == NSColor(Paper.white.link))
+            let heading = try attributes(in: text, at: 0)
+            #expect(heading[.foregroundColor] as? NSColor == NSColor(Paper.githubLight.link))
             let selection = NSRange(location: 2, length: 2)
             text.setSelectedRange(selection)
             text.insertText("禁止写入", replacementRange: selection)
@@ -108,8 +186,8 @@ struct WaveCSourceEditorTests {
             #expect(model.hitCount == 2)
             let range = try #require(model.plainMatch)
             #expect(range.location == model.sourceLines.offset(for: 53) + 2)
-            let hit = try attributes(at: range.location)
-            #expect(hit[.backgroundColor] as? NSColor == NSColor(Paper.white.searchCurrent))
+            let hit = try attributes(in: text, at: range.location)
+            #expect(hit[.backgroundColor] as? NSColor == NSColor(Paper.githubLight.searchCurrent))
             model.moveMatch(1)
             try await waitUntil { text.visibleRows().contains { $0.line == 89 } }
             #expect(text.visibleRows().contains { $0.line == 89 })
@@ -170,7 +248,7 @@ struct WaveCSourceEditorTests {
                                replacementRange: text.selectedRange())
             text.setMarkedText("nihao", selectedRange: NSRange(location: 5, length: 0),
                                replacementRange: text.markedRange())
-            pane.update(model: model, paper: .warm)
+            pane.update(model: model, paper: .solarizedLight)
             try await Task.sleep(for: .milliseconds(210))
             #expect(pane.isComposing && text.string.hasPrefix("# nihao"))
             #expect(model.sourceText == original && !model.isDirty && !model.previewPending)

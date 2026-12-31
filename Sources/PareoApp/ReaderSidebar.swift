@@ -27,7 +27,7 @@ struct ReaderSidebar: View {
         VStack(alignment: .leading, spacing: 0) {
             SourceMenu(model: model)
                 .overlay(alignment: .trailing) {
-                    Image(systemName: "chevron.down").foregroundStyle(.secondary)
+                    Image(systemName: "chevron.up.chevron.down").foregroundStyle(.secondary)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
                 .padding(.horizontal, 16).frame(height: 42)
@@ -46,7 +46,7 @@ struct ReaderSidebar: View {
             }
         }
         .frame(width: model.sidebarWidth).frame(maxHeight: .infinity, alignment: .top)
-        .background(.regularMaterial)
+        .background(SidebarVisualEffect())
         .overlay(alignment: .trailing) { Divider() }
     }
 
@@ -63,7 +63,7 @@ struct ReaderSidebar: View {
             SidebarButton(selected: position.active == block.id, focused: focused, action: { open(block) }) {
                 Text(block.text).lineLimit(1)
                     .font(.system(size: 13, weight: position.active == block.id ? .semibold : .regular))
-                    .padding(.leading, CGFloat(level) * 14)
+                    .padding(.leading, CGFloat(level) * 16)
             }
             .accessibilityIdentifier("outline.\(block.id)").help(block.text)
         }
@@ -77,6 +77,18 @@ struct ReaderSidebar: View {
             .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary)
             .padding(.horizontal, 16).frame(height: 52)
     }
+}
+
+private struct SidebarVisualEffect: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .withinWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
 // A pull-down button keeps the title independent of the three normal destinations
@@ -176,6 +188,7 @@ private struct SidebarList<Row: Identifiable, Content: View>: View {
 }
 
 private struct SidebarButton<Content: View>: View {
+    @State private var hovered = false
     var selected = false
     let focused: Bool
     var height: CGFloat = 31
@@ -187,11 +200,15 @@ private struct SidebarButton<Content: View>: View {
             content().padding(.horizontal, 8)
                 .frame(maxWidth: .infinity, alignment: .leading).frame(height: height)
                 .contentShape(Rectangle())
-                .background(Color.accentColor.opacity(selected ? 0.15 : 0), in: RoundedRectangle(cornerRadius: 6))
+                .background(selected ? Color.accentColor.opacity(0.15) : Color.primary.opacity(hovered ? 0.06 : 0),
+                            in: RoundedRectangle(cornerRadius: 6))
                 .overlay {
                     if focused { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor) }
                 }
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

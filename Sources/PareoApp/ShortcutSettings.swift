@@ -21,7 +21,7 @@ struct ShortcutSettings: View {
                         .foregroundStyle(.secondary)
                 } else { Color.clear }
             }
-            .frame(height: 58)
+            .frame(minHeight: 58)
             HStack {
                 Button("恢复全部默认") {
                     recorder.cancel()
@@ -119,8 +119,9 @@ struct ShortcutSettings: View {
 
     private func banner(_ warning: ShortcutRecorder.Warning) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle").font(.system(size: 18))
+            Image(systemName: "exclamationmark.triangle").font(.system(size: 18)).foregroundStyle(.orange)
             Text(warning.message).font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("settings.shortcuts.warning")
             Spacer(minLength: 4)
@@ -132,10 +133,10 @@ struct ShortcutSettings: View {
                     .accessibilityIdentifier("settings.shortcuts.replace")
             }
         }
-        .buttonStyle(.bordered).environment(\.colorScheme, .light)
-        .foregroundStyle(Color(.sRGB, red: 110 / 255, green: 80 / 255, blue: 27 / 255))
-        .padding(.horizontal, 14).frame(height: 58)
-        .background(Color(.sRGB, red: 1, green: 243 / 255, blue: 219 / 255), in: RoundedRectangle(cornerRadius: 6))
+        .buttonStyle(.bordered)
+        .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 58)
+        .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
+        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.orange.opacity(0.45)) }
     }
 
     private func matches(in category: CommandCategory) -> [ActionID] {

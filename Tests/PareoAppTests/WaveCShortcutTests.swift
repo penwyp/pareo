@@ -107,13 +107,13 @@ struct WaveCShortcutTests {
             recorder.reset(CommandCategory.reading)
             #expect(!registry.isModified(.back) && registry.isModified(.diagramPin))
             let preferences = PreferencesStore(defaults: defaults)
-            preferences.defaultPaper = .night
+            preferences.defaultPaper = .githubDark
             preferences.allowExplicitEditing = false
             preferences.syncScroll = false
             registry.resetAll()
             #expect(CommandRegistry(defaults: defaults).shortcut(for: .diagramPin) == nil)
             let retained = PreferencesStore(defaults: defaults)
-            #expect(retained.defaultPaper == .night && !retained.allowEditing && !retained.syncScrolling)
+            #expect(retained.defaultPaper == .githubDark && !retained.allowEditing && !retained.syncScrolling)
         }
     }
 

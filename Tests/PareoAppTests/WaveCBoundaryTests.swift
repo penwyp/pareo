@@ -129,7 +129,7 @@ struct WaveCBoundaryTests {
             start = NSMaxRange(range)
         }
         #expect(levels == [.warning, .warning, .warning, .error, .error, .error, nil])
-        let window = mount(PlainTextView(model: f.owner, paper: .white))
+        let window = mount(PlainTextView(model: f.owner, paper: .githubLight))
         defer { window.close() }
         f.owner.goToLine()
         try await wait { ReaderAccessibility.element("plain.goto", in: window) != nil && f.owner.scrollView != nil }
@@ -141,7 +141,7 @@ struct WaveCBoundaryTests {
 
     @Test func shortFailedDiagramLaysOutFullDiagnostic() async throws {
         let state = DiagramPresentation(cache: DiagramCache(), zoomPolicy: .reader)
-        let window = mount(DiagramCard(source: "broken", state: state, paper: .white)
+        let window = mount(DiagramCard(source: "broken", state: state, paper: .githubLight)
             .fixedSize(horizontal: false, vertical: true))
         defer { window.close() }
         try await wait { ReaderAccessibility.element("diagram.retry", in: window) != nil }
@@ -161,7 +161,7 @@ struct WaveCBoundaryTests {
         let block = try #require(f.owner.diagrams.first)
         let state = f.owner.diagramState(for: block)
         state.showSource = true
-        let window = mount(DiagramInspector(model: f.owner, block: block, paper: .white, stacked: true))
+        let window = mount(DiagramInspector(model: f.owner, block: block, paper: .githubLight, stacked: true))
         defer { window.close() }
         try await wait { ReaderAccessibility.element("diagram.pinned.graph", in: window) != nil }
         try #require(ReaderAccessibility.press("diagram.pinned.graph", in: window))

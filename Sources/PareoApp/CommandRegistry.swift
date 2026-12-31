@@ -21,8 +21,8 @@ enum ActionID: String, CaseIterable, Identifiable {
     case newWindow, newDocument, open, openFolder, quickOpen, recent, clearRecent, history, newTab, reopenTab
     case save, saveAs, reveal, copyPath, close
     case undo, redo, cut, copy, paste, selectAll, find, findNext, findPrevious, findFolder, goToLine, beginEdit, endEdit
-    case toggleSidebar, outline, files, sidebarHistory, reading, source, split, zoomIn, zoomOut, actualSize
-    case readingWidth, technicalWidth, fullWidth, appearance, focus, fullScreen
+    case toggleSidebar, outline, files, sidebarHistory, reading, source, split, toggleSourcePreview, zoomIn, zoomOut, actualSize
+    case readingWidth, technicalWidth, fullWidth, theme, appearance, focus, fullScreen
     case back, forward, reload, beginning, end, pageUp, pageDown
     case diagramPin, diagramExpand, diagramFit, diagramSource, diagramCopy
     case minimize, zoomWindow, bringAllToFront, previousTab, nextTab
@@ -98,18 +98,20 @@ enum ActionID: String, CaseIterable, Identifiable {
         case .reading: .init("阅读模式", .reading, "1")
         case .source: .init("源文模式", .reading, "2")
         case .split: .init("分栏预览", .reading, "3")
+        case .toggleSourcePreview: .init("切换预览 / 源文", .reading, "r")
         case .zoomIn: .init("放大正文", .reading, "+")
         case .zoomOut: .init("缩小正文", .reading, "-")
         case .actualSize: .init("实际大小", .reading, "0")
         case .readingWidth: .init("阅读", .reading)
         case .technicalWidth: .init("技术", .reading)
         case .fullWidth: .init("全宽", .reading)
+        case .theme: .init("阅读主题…", .reading)
         case .appearance: .init("阅读外观…", .reading)
         case .focus: .init("专注阅读", .reading, .return, [.shift, .command])
         case .fullScreen: .init("进入全屏", nil, "f", [.control, .command])
         case .back: .init("后退", .reading, "[")
         case .forward: .init("前进", .reading, "]")
-        case .reload: .init("重读当前文件", .reading, "r")
+        case .reload: .init("重读当前文件", .reading, "r", [.shift, .command])
         case .beginning: .init("文首", .reading, .upArrow)
         case .end: .init("文末", .reading, .downArrow)
         case .pageUp: .init("上一屏", .reading, .pageUp, [])

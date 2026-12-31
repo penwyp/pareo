@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import PareoCore
 import SwiftUI
 
 /// Physical source lines in the UTF-16 coordinates used by TextKit and Find.
@@ -42,6 +43,71 @@ struct SourceLineIndex: Sendable {
             for i in after..<starts.count { starts[i] += delta }
         }
         starts.replaceSubrange(first..<after, with: replacement)
+    }
+}
+
+/// Cache only the fence context. Code and inline markup are tokenized on demand
+/// for visible TextKit fragments, even when scrolling into the middle of a block.
+fileprivate struct SourceFences {
+    enum Context: Equatable { case markdown, delimiter, code(String) }
+    private var contexts = [Context]()
+
+    func context(for line: Int) -> Context {
+        contexts.indices.contains(line - 1) ? contexts[line - 1] : .markdown
+    }
+
+    mutating func update(in text: NSString, lines: SourceLineIndex, edit: NSRange? = nil) {
+        guard lines.count <= 25_000 else {
+            contexts.removeAll()
+            return
+        }
+        if let edit, !contexts.isEmpty {
+            // Outside delimiters the whole edited region has one context.
+            // Keep the suffix aligned on line inserts/deletes without rescanning it.
+            let first = lines.line(at: edit.location) - 1
+            let end = lines.line(at: NSMaxRange(edit))
+            let oldEnd = end + contexts.count - lines.count
+            if first < oldEnd, !contexts[first..<oldEnd].contains(.delimiter),
+               !lines.starts[first..<end].contains(where: { Self.marker(in: text, at: $0) != nil }) {
+                if end != oldEnd {
+                    contexts.replaceSubrange(first..<oldEnd, with: repeatElement(contexts[first], count: end - first))
+                }
+                return
+            }
+        }
+        var current = Context.markdown
+        var opening = ""
+        contexts = lines.starts.map { start in
+            guard let marker = Self.marker(in: text, at: start) else { return current }
+            let range = text.lineRange(for: NSRange(location: start, length: 0))
+            let line = text.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+            let run = line.prefix { $0 == marker }
+            guard run.count >= 3 else { return current }
+            if opening.isEmpty {
+                let info = line[run.endIndex...]
+                guard marker != "`" || !info.contains("`") else { return current }
+                opening = String(run)
+                current = .code(String(info.drop(while: \.isWhitespace).prefix { !$0.isWhitespace }).lowercased())
+            } else {
+                guard run.endIndex == line.endIndex, line.hasPrefix(opening) else { return current }
+                opening = ""
+                current = .markdown
+            }
+            return .delimiter
+        }
+    }
+
+    // Avoid copying each line. A fence can be indented by up to three spaces.
+    private static func marker(in text: NSString, at start: Int) -> Character? {
+        for index in start..<min(start + 4, text.length) {
+            switch text.character(at: index) {
+            case 0x20: continue
+            case 0x60: return "`"
+            case 0x7E: return "~"
+            default: return nil
+            }
+        }
+        return nil
     }
 }
 
@@ -175,18 +241,62 @@ struct SourceEditorView: NSViewRepresentable {
         }
     }
 
+    private static let markdownPrefix = try! NSRegularExpression(pattern:
+        #"^[ \t]*(?:(#{1,6}[ \t])|(>[ \t])|((?:-{3,}|\*{3,}|_{3,})[ \t]*$)|((?:[-*+]|[0-9]+\.)[ \t]+(?:\[[ xX]\][ \t]+)?)|(`{3,}|~{3,}))"#)
+    private static let markdownInline = try! NSRegularExpression(pattern:
+        #"(`[^`]+`)|(\[[^\[\]]+\])(\([^()]*\))|(\*\*[^*]+\*\*|(?!__init__)(?<!\w)__[^_]+__(?!\w))"#)
+
     fileprivate func style(_ fragment: NSTextLayoutFragment, using layout: NSTextLayoutManager) {
-        guard !isComposing, let pane, let model = pane.model, let text = textStorage?.mutableString else { return }
+        guard !isComposing, let pane, let model = pane.model, let lines = pane.lines,
+              let text = textStorage?.mutableString else { return }
         let segment = fragment.rangeInElement
         let offset = layout.offset(from: layout.documentRange.location, to: segment.location)
         let length = layout.offset(from: segment.location, to: segment.endLocation)
         guard length > 0, offset >= 0, offset + length <= text.length else { return }
-        let prefix = text.substring(with: NSRange(location: offset, length: min(3, length)))
-        let accent = prefix.hasPrefix("#") || prefix == "```" || prefix == "~~~"
-        let paper = pane.paper
-        layout.setRenderingAttributes([.foregroundColor: NSColor(accent ? paper.link : paper.ink)], for: segment)
-        guard model.search else { return }
         let range = NSRange(location: offset, length: length)
+        let paper = pane.paper
+        func color(_ local: NSRange, _ foreground: Color, background: Color? = nil) {
+            let absolute = NSRange(location: offset + local.location, length: local.length)
+            guard let span = target(absolute, in: layout) else { return }
+            var attributes: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor(foreground)]
+            if let background { attributes[.backgroundColor] = NSColor(background) }
+            layout.setRenderingAttributes(attributes, for: span)
+        }
+        layout.setRenderingAttributes([.foregroundColor: NSColor(paper.ink)], for: segment)
+        switch pane.fences.context(for: lines.line(at: offset)) {
+        case .delimiter:
+            layout.setRenderingAttributes([.foregroundColor: NSColor(paper.syntaxComment)], for: segment)
+        case .code(let language):
+            var cursor = 0
+            for token in Syntax.tokens(text.substring(with: range), language: language) {
+                let count = token.text.utf16.count
+                if token.kind != .plain {
+                    color(NSRange(location: cursor, length: count), paper.syntaxColor(for: token.kind))
+                }
+                cursor += count
+            }
+        case .markdown:
+            let line = text.substring(with: range)
+            let full = NSRange(location: 0, length: length)
+            if let prefix = Self.markdownPrefix.firstMatch(in: line, range: full) {
+                if prefix.range(at: 1).length > 0 { color(full, paper.link) }
+                else if prefix.range(at: 2).length > 0 { color(full, paper.quoteBar) }
+                else if prefix.range(at: 3).length > 0 { color(full, paper.muted) }
+                else if prefix.range(at: 4).length > 0 { color(prefix.range(at: 4), paper.syntaxKeyword) }
+                else { color(full, paper.syntaxComment) }
+            }
+            for match in Self.markdownInline.matches(in: line, range: full) {
+                if match.range(at: 1).length > 0 {
+                    color(match.range, paper.inlineCodeInk, background: paper.inlineCodeBackground)
+                } else if match.range(at: 2).length > 0 {
+                    color(match.range(at: 2), paper.link)
+                    color(match.range(at: 3), paper.syntaxString)
+                } else {
+                    color(match.range, paper.syntaxType)
+                }
+            }
+        }
+        guard model.search else { return }
         let hits = model.plainMatches(in: range)
         let selected = model.plainMatch
         var i = 0
@@ -199,8 +309,8 @@ struct SourceEditorView: NSViewRepresentable {
                 i += 1
             }
             guard let match = target(NSIntersectionRange(range, hit), in: layout) else { continue }
-            layout.addRenderingAttribute(.backgroundColor, value: NSColor(current ? paper.searchCurrent : paper.searchNormal),
-                                         for: match)
+            layout.setRenderingAttributes([.backgroundColor: NSColor(current ? paper.searchCurrent : paper.searchNormal),
+                                           .foregroundColor: NSColor(paper.ink)], for: match)
         }
     }
 
@@ -246,7 +356,7 @@ struct SourceEditorView: NSViewRepresentable {
     let scroll = NSScrollView()
     private let history = UndoManager()
     private(set) weak var model: ReaderModel?
-    private(set) var paper = Paper.white
+    private(set) var paper = Paper.githubLight
     private(set) var wrap = true
     var isComposing: Bool { textView.isComposing }
     var firstVisibleLine: Int { textView.visibleRows().first?.line ?? 1 }
@@ -268,6 +378,7 @@ struct SourceEditorView: NSViewRepresentable {
     private var userScroll = false
     private var widest: CGFloat = 0
     private var pendingLines: SourceLineIndex?
+    fileprivate var fences = SourceFences()
     var lines: SourceLineIndex? { pendingLines ?? model?.sourceLines }
 
     override init(frame: NSRect) {
@@ -328,6 +439,9 @@ struct SourceEditorView: NSViewRepresentable {
         // numbers local to the pane until the input system commits them.
         if pendingLines == nil { pendingLines = model?.sourceLines }
         pendingLines?.update(in: storage.mutableString, range: storage.editedRange, delta: storage.changeInLength)
+        if let pendingLines {
+            fences.update(in: storage.mutableString, lines: pendingLines, edit: storage.editedRange)
+        }
     }
 
     func textDidChange(_ notification: Notification) { commitText() }
@@ -398,6 +512,7 @@ struct SourceEditorView: NSViewRepresentable {
             wrap = model.preferences.sourceWrap
             widest = 0
             scroll.hasHorizontalScroller = !wrap
+            scroll.applyDocumentAppearance(paper)
             scroll.backgroundColor = NSColor(paper.background)
             textView.backgroundColor = scroll.backgroundColor
             textView.insertionPointColor = NSColor(paper.ink)
@@ -417,6 +532,7 @@ struct SourceEditorView: NSViewRepresentable {
                 sourceID = model.sourceID
                 presentedText = model.sourceText
                 pendingLines = nil
+                fences.update(in: presentedText as NSString, lines: model.sourceLines)
                 textView.textStorage?.setAttributedString(NSAttributedString(string: presentedText, attributes: attributes))
                 textView.setSelectedRange(NSRange(location: 0, length: 0))
             } else if let storage = textView.textStorage {

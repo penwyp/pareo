@@ -115,7 +115,7 @@ struct SessionTests {
         defer { app.presentWindow = nil }
         let anchor = try #require(first.document?.headings.last?.id)
         first.navigate(anchor)
-        first.paperOverride = .warm
+        first.paperOverride = .solarizedLight
         first.fontFamilyOverride = .mono
         first.columnWidthOverride = .full
         first.changeFont(18)
@@ -136,10 +136,10 @@ struct SessionTests {
         try await loaded(copy, files.urls[0])
         #expect(copy.canonicalDocument === first.canonicalDocument && !copy.hasAppearanceOverride)
         #expect(copy.effectiveColumnWidth == .reading && copy.effectiveFontFamily == .sans)
-        app.preferences.defaultPaper = .night
-        #expect(first.effectivePaper == .warm && copy.effectivePaper == .night)
+        app.preferences.defaultPaper = .githubDark
+        #expect(first.effectivePaper == .solarizedLight && copy.effectivePaper == .githubDark)
         first.resetDocumentAppearance()
-        #expect(!first.hasAppearanceOverride && first.effectivePaper == .night)
+        #expect(!first.hasAppearanceOverride && first.effectivePaper == .githubDark)
         app.close(first)
         app.reopenClosedTab(from: other)
         try #require(windows.count == 4)
@@ -161,7 +161,7 @@ struct SessionTests {
         await model.refreshSearch(debounce: false)
         model.endSearch()
         model.selectSidebar(.history)
-        model.paperOverride = .warm
+        model.paperOverride = .solarizedLight
         #expect(!model.canGoBack)
         model.anchor = first
         model.navigate(section)
@@ -179,7 +179,7 @@ struct SessionTests {
         for _ in 0..<300 where model.busy { try await Task.sleep(for: .milliseconds(10)) }
         #expect(model.openError?.fileName == "missing.md" && model.openError?.reason.contains("不存在") == true)
         #expect(model.commandPalette && app.openSessions.count == 1)
-        #expect(model.anchor == section && model.revision == version && model.effectivePaper == .warm)
+        #expect(model.anchor == section && model.revision == version && model.effectivePaper == .solarizedLight)
         model.open(files.urls[1])
         try await loaded(model, files.urls[1])
         #expect(!model.hasAppearanceOverride && !model.canGoForward)

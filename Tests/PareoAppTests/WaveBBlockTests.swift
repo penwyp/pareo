@@ -135,7 +135,7 @@ struct WaveBBlockTests {
         ~~~
         """)
         func view(_ block: Block, _ size: Double = 16) -> BlockView {
-            BlockView(block: block, document: doc, size: size, paper: .warm, columnWidth: 520)
+            BlockView(block: block, document: doc, size: size, paper: .solarizedLight, columnWidth: 520)
         }
         func height(_ content: BlockView) -> CGFloat {
             NSHostingView(rootView: content.frame(width: 520)).fittingSize.height
@@ -156,13 +156,31 @@ struct WaveBBlockTests {
         #expect(height(code) > unwrappedHeight + 21)
     }
 
+    @Test func codeColorsAndInlineSearch() throws {
+        let paper = Paper.tokyoNight
+        let swift = paper.highlightedCode("func load(_ model: ReaderModel)", language: "swift")
+        let yaml = paper.highlightedCode("key: 42", language: "yaml")
+        #expect(swift.runs.contains { swift[$0.range].characters.elementsEqual("load") && $0.foregroundColor == paper.syntaxFunction })
+        #expect(swift.runs.contains { swift[$0.range].characters.elementsEqual("ReaderModel") && $0.foregroundColor == paper.syntaxType })
+        #expect(yaml.runs.first?.foregroundColor == paper.syntaxProperty)
+
+        let doc = Reader.parse("`ReaderModel`")
+        let block = try #require(doc.blocks.first)
+        var view = BlockView(block: block, document: doc, size: 16, paper: paper)
+        let code = view.attributed(block.runs)
+        #expect(code.foregroundColor == paper.inlineCodeInk && code.backgroundColor == paper.inlineCodeBackground)
+        view.query = "ReaderModel"
+        let match = view.attributed(block.runs, current: 0)
+        #expect(match.foregroundColor == paper.ink && match.backgroundColor == paper.searchCurrent)
+    }
+
     @Test func currentMatchUsesSharedBoundariesAndVisibleUnderline() throws {
         let options = SearchOptions(caseSensitive: true, wholeWord: true)
         let doc = Reader.parse("😀 Hit Hitter hit **Hi**t")
         let block = try #require(doc.blocks.first)
         let groups = SearchGroup.find("Hit", in: doc, options: options)
         #expect(groups.first?.hits == 0..<2)
-        for paper in [Paper.white, .warm, .night] {
+        for paper in Paper.lightThemes + Paper.darkThemes {
             let view = BlockView(block: block, document: doc, size: 16, paper: paper,
                                  query: "Hit", searchOptions: options)
             let result = view.attributed(block.runs, current: 1)
@@ -175,7 +193,7 @@ struct WaveBBlockTests {
         }
         let grid = Reader.parse("| 一 | 二 |\n|---|---|\n| hitter Hit | hit Hit |")
         let table = BlockView(block: try #require(grid.blocks.first), document: grid, size: 16,
-                              paper: .white, query: "Hit", searchOptions: options, currentHit: 1)
+                              paper: .githubLight, query: "Hit", searchOptions: options, currentHit: 1)
         let hit = try #require(table.tableSelection)
         #expect(hit.row == 1 && hit.column == 1 && hit.occurrence == 0)
     }

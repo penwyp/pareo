@@ -18,8 +18,16 @@ struct WaveBReaderTests {
         model.toggleFocusMode()
         model.beginSearch()
         model.narrowDrawer = true
-        for toolbar in [true, false] {
-            if toolbar { model.toolbarAppearance = true } else { model.showAppearance = true }
+        let popovers: [ReferenceWritableKeyPath<ReaderModel, Bool>] =
+            [\.showAppearance, \.toolbarTheme, \.toolbarAppearance, \.showTheme]
+        for popover in popovers {
+            for previous in popovers where previous != popover {
+                model[keyPath: previous] = true
+                model[keyPath: popover] = true
+                #expect(!model[keyPath: previous])
+                model[keyPath: previous] = false
+                #expect(model[keyPath: popover])
+            }
             #expect(model.isAnyAppearancePopoverPresented && !model.allowsReaderShortcuts)
             model.changeFont(1)
             let font = model.effectiveFontSize
@@ -29,11 +37,57 @@ struct WaveBReaderTests {
             }
             model.handleEscape()
             #expect(!model.isAnyAppearancePopoverPresented && model.search && model.narrowDrawer && model.isFocusMode)
+            #expect(model.allowsReaderShortcuts)
         }
         model.handleEscape()
         #expect(!model.search && model.narrowDrawer && model.isFocusMode)
         model.handleEscape()
         #expect(!model.narrowDrawer && model.isFocusMode)
+    }
+
+    @Test func togglePreviewHonorsEditingAndComposition() throws {
+        _ = NSApplication.shared
+        let suite = "pareo.toggle." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = ReaderModel(defaults: defaults, cache: DiagramCache())
+        model.toggleSourcePreview()
+        #expect(model.viewMode == .reading)
+        model.document = Reader.parse("")
+        model.busy = true
+        model.toggleSourcePreview()
+        #expect(model.viewMode == .reading)
+        model.busy = false
+        model.toggleSourcePreview()
+        #expect(model.viewMode == .source && !model.isEditing)
+        model.toggleSourcePreview()
+        #expect(model.viewMode == .reading)
+        model.setViewMode(.split)
+        model.toggleSourcePreview()
+        #expect(model.viewMode == .reading)
+        model.beginEditing()
+        model.toggleSourcePreview()
+        #expect(model.viewMode == .reading && !model.isEditing)
+
+        model.beginEditing()
+        model.sourcePane.update(model: model, paper: .githubLight)
+        let text = model.sourcePane.textView
+        text.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0),
+                           replacementRange: text.selectedRange())
+        try #require(model.isComposing)
+        model.toggleSourcePreview()
+        #expect(model.viewMode == .split && model.isComposing && model.editPrompt == nil)
+        text.insertText("你", replacementRange: text.markedRange())
+        try #require(model.isDirty && !model.isComposing)
+        model.toggleSourcePreview()
+        #expect(model.editPrompt == .unsaved && model.viewMode == .split && model.isEditing)
+        model.respondToChanges(.cancel)
+        #expect(model.isDirty && model.sourceText == "你" && model.viewMode == .split)
+        model.setViewMode(.source)
+        model.toggleSourcePreview()
+        #expect(model.editPrompt == .unsaved && model.viewMode == .source && model.isEditing)
+        model.respondToChanges(.discard)
+        #expect(!model.isEditing && !model.isDirty && model.viewMode == .reading)
     }
 
     @Test func quickOpenAndMissingFiles() async throws {
@@ -172,7 +226,7 @@ struct WaveBReaderTests {
         #expect(scroll.documentView!.bounds.height == height, "高度变化 \(height) → \(scroll.documentView!.bounds.height)")
         #expect(model.viewport.offset(block.id) == baseline)
         let actions: [() -> Void] = [
-            { model.changeFont(4) }, { model.paperOverride = .warm }, { model.columnWidthOverride = .technical },
+            { model.changeFont(4) }, { model.paperOverride = .solarizedLight }, { model.columnWidthOverride = .technical },
             { model.toggleOutline() }, { model.pin(graph) }, { model.pin(nil) }
         ]
         for (index, action) in actions.enumerated() {

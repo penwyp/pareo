@@ -6,7 +6,6 @@ enum SettingsPane: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .editing: "编辑（P1）"
         case .shortcuts: "键盘快捷键"
         case .storage: "存储与隐私"
         default: rawValue
@@ -26,6 +25,7 @@ enum SettingsPane: String, CaseIterable {
 }
 
 struct ReaderSettings: View {
+    @Environment(\.colorScheme) private var scheme
     @ObservedObject private var coordinator: SessionCoordinator
     @ObservedObject private var preferences: PreferencesStore
 
@@ -41,25 +41,28 @@ struct ReaderSettings: View {
         VStack(spacing: 0) {
             panePicker
             Divider()
-            VStack(alignment: .leading, spacing: 20) {
-                Text(coordinator.settingsPane.title).font(.system(size: 23, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                switch coordinator.settingsPane {
-                case .general: general
-                case .reading: reading
-                case .diagrams: diagrams
-                case .editing: editing
-                case .shortcuts: ShortcutSettings(registry: coordinator.commands, recorder: recorder)
-                case .storage:
-                    StorageSettings(cache: coordinator.cache, recents: coordinator.recents,
-                                    remoteResources: preferences.remoteResources)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    Text(coordinator.settingsPane.title).font(.system(size: 23, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    switch coordinator.settingsPane {
+                    case .general: general
+                    case .reading: reading
+                    case .diagrams: diagrams
+                    case .editing: editing
+                    case .shortcuts: ShortcutSettings(registry: coordinator.commands, recorder: recorder)
+                    case .storage:
+                        StorageSettings(cache: coordinator.cache, recents: coordinator.recents,
+                                        remoteResources: preferences.remoteResources)
+                    }
                 }
+                .frame(width: 660, alignment: .leading).padding(.vertical, 24)
+                .frame(maxWidth: .infinity)
             }
-            .frame(width: 660, alignment: .leading).padding(.vertical, 24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .id(coordinator.settingsPane)
         }
         .frame(width: 716, height: 680)
-        .background(Color(nsColor: .textBackgroundColor))
+        .background(Color(nsColor: .windowBackgroundColor))
         .navigationTitle("Pareo 设置")
         .onChange(of: coordinator.settingsPane) { _, pane in
             if pane != .shortcuts { recorder.cancel() }
@@ -127,7 +130,7 @@ struct ReaderSettings: View {
 
     @ViewBuilder private var reading: some View {
         settingsGroup("排版") {
-            settingsRow("默认页面主题", "仅用于阅读画布") {
+            settingsRow("默认页面主题", "用于阅读预览与源文") {
                 choice("默认页面主题", $preferences.defaultPaper, Paper.allCases.map { ($0, $0.rawValue) })
             }
             Divider()
@@ -167,19 +170,24 @@ struct ReaderSettings: View {
     }
 
     private var readingSample: some View {
-        let paper = preferences.defaultPaper
+        let paper = preferences.defaultPaper.resolved(for: scheme)
         let design = preferences.defaultFontFamily.design
         let size = preferences.defaultFontSize
         let shape = RoundedRectangle(cornerRadius: 7)
-        return VStack(alignment: .leading, spacing: 4) {
-            Text("资源元数据")
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("文档导航")
                 .font(.system(size: min(34, size * 23 / 16), weight: .semibold, design: design))
-            Text("样本正文、\(Text("链接").foregroundColor(paper.link))与中文行距在同一画布中预览。")
+            Text("打开\(Text("阅读指南").foregroundColor(paper.link))，了解如何跳转到指定章节。")
                 .font(.system(size: size, design: design))
-                .lineLimit(1).frame(height: min(46, size * preferences.lineHeight))
+                .frame(minHeight: size * preferences.lineHeight)
+            Text(paper.highlightedCode("let page = open(\"guide.md\")", language: "swift"))
+                .font(.system(size: max(11, size - 2), design: .monospaced))
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(paper.surface, in: RoundedRectangle(cornerRadius: 5))
         }
         .foregroundStyle(paper.ink)
-        .padding(.horizontal, 18).frame(width: 660, height: 98, alignment: .leading)
+        .padding(.horizontal, 18).padding(.vertical, 14)
         .background(paper.background, in: shape)
         .overlay { shape.strokeBorder(paper.rule) }
         .accessibilityIdentifier("settings.preview")

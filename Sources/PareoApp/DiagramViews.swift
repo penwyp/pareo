@@ -38,7 +38,7 @@ struct DiagramRequest: Hashable, Sendable {
         self.automatic = automatic
         self.palette = palette
         self.dark = dark
-        self.paper = palette == .auto ? (paper == .system ? (dark ? .night : .white) : paper) : .system
+        self.paper = palette == .auto ? paper.resolved(for: dark ? .dark : .light) : .system
     }
 
     var theme: DiagramTheme { palette.theme(dark: dark, paper: paper) }

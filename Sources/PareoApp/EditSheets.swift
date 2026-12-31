@@ -19,8 +19,7 @@ struct EditSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 Image(systemName: prompt == .unsaved ? "doc" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(prompt == .unsaved ? Color.secondary :
-                                        Color(red: 145 / 255, green: 98 / 255, blue: 30 / 255))
+                    .foregroundStyle(prompt == .unsaved ? Color.secondary : Color.orange)
                 Text(title).fontWeight(.semibold)
             }.font(.system(size: conflict ? 17 : 18)).frame(height: 25)
             VStack(alignment: .leading, spacing: 4) {
@@ -39,21 +38,33 @@ struct EditSheet: View {
             HStack(spacing: 9) {
                 switch prompt {
                 case .conflict:
-                    action("放弃并重新读取", "conflict.reload", 145) { model.respondToConflict(.reload) }
-                    action("另存副本…", "conflict.copy", 114) { model.respondToConflict(.copy) }
-                    action("继续编辑", "conflict.keep", 169, primary: true) { model.respondToConflict(.keep) }
-                case .unsaved:
-                    action("不保存", "unsaved.discard", 122) { model.respondToChanges(.discard) }
+                    Button("放弃并重新读取") { model.respondToConflict(.reload) }
+                        .accessibilityIdentifier("conflict.reload")
                     Spacer()
-                    action("取消", "unsaved.cancel", 105) { model.respondToChanges(.cancel) }
-                        .keyboardShortcut(.cancelAction)
-                    action("保存", "unsaved.save", 114, primary: true) { model.respondToChanges(.save) }
+                    Button("另存副本…") { model.respondToConflict(.copy) }
+                        .accessibilityIdentifier("conflict.copy")
+                    Button("继续编辑") { model.respondToConflict(.keep) }
+                        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                        .accessibilityIdentifier("conflict.keep")
+                case .unsaved:
+                    Button("不保存") { model.respondToChanges(.discard) }
+                        .accessibilityIdentifier("unsaved.discard")
+                    Spacer()
+                    Button("取消") { model.respondToChanges(.cancel) }
+                        .keyboardShortcut(.cancelAction).accessibilityIdentifier("unsaved.cancel")
+                    Button("保存") { model.respondToChanges(.save) }
+                        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                        .accessibilityIdentifier("unsaved.save")
                 case .confirmReload:
                     Spacer()
-                    action("取消", "reload.cancel", 105, primary: true) { model.confirmReload(false) }
-                    action("放弃并重新读取", "reload.confirm", 145) { model.confirmReload(true) }
+                    Button("取消") { model.confirmReload(false) }
+                        .buttonStyle(.borderedProminent).keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("reload.cancel")
+                    Button("放弃并重新读取") { model.confirmReload(true) }
+                        .accessibilityIdentifier("reload.confirm")
                 }
             }
+            .buttonStyle(.bordered).controlSize(.large)
             if conflict {
                 Text("在明确选择前不写入。").font(.system(size: 11)).foregroundStyle(.secondary).padding(.top, 22)
             }
@@ -69,20 +80,6 @@ struct EditSheet: View {
             case .confirmReload: model.confirmReload(false)
             }
         }
-    }
-
-    private func action(_ title: String, _ id: String, _ width: CGFloat, primary: Bool = false,
-                        perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
-            Text(title).frame(width: width, height: 30).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .background(primary ? Color.accentColor : Color(nsColor: .controlBackgroundColor),
-                    in: RoundedRectangle(cornerRadius: 6))
-        .foregroundStyle(primary ? Color.white : Color.primary)
-        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)) }
-        .keyboardShortcut(primary ? .defaultAction : nil)
-        .accessibilityIdentifier(id)
     }
 }
 #endif

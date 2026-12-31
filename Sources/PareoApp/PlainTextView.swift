@@ -107,18 +107,18 @@ enum LogLevel {
             NSColor(srgbRed: CGFloat(hex >> 16) / 255, green: CGFloat(hex >> 8 & 255) / 255,
                     blue: CGFloat(hex & 255) / 255, alpha: 1)
         }
-        switch (self, paper) {
-        case (.warning, .night): return (rgb(0xf2c97d), rgb(0x3b3118))
-        case (.error, .night): return (rgb(0xf59a9a), rgb(0x3e2022))
-        case (.warning, _): return (rgb(0x92621f), rgb(0xfff2cd))
-        case (.error, _): return (rgb(0xa53a32), rgb(0xfde7e5))
+        switch (self, paper.isDarkTheme) {
+        case (.warning, true): return (rgb(0xf2c97d), rgb(0x3b3118))
+        case (.error, true): return (rgb(0xf59a9a), rgb(0x3e2022))
+        case (.warning, false): return (rgb(0x92621f), rgb(0xfff2cd))
+        case (.error, false): return (rgb(0xa53a32), rgb(0xfde7e5))
         }
     }
 }
 
 @MainActor final class LogTextView: NSTextView {
     var plain: PlainTextDocument?
-    var paper = Paper.white
+    var paper = Paper.githubLight
     var lineHeight: CGFloat = 24
     weak var model: ReaderModel?
 
@@ -377,6 +377,7 @@ enum LogLevel {
         let colorsChanged = textView.paper != paper
         if changed || colorsChanged {
             textView.paper = paper
+            scroll.applyDocumentAppearance(paper)
             scroll.backgroundColor = NSColor(paper.background)
             textView.backgroundColor = scroll.backgroundColor
         }

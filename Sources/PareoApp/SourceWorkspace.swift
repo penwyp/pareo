@@ -80,16 +80,14 @@ struct SourceWorkspace<Preview: View>: View {
             Text("源文").fontWeight(.semibold).padding(.trailing, 12)
             Label("只读", systemImage: "lock").font(.system(size: 12)).foregroundStyle(.secondary)
             Spacer(minLength: 0)
-            Button(action: model.beginEditing) {
-                Label("开始编辑", systemImage: "square.and.pencil").barButton(width: 92)
-            }
-            .disabled(!model.preferences.allowExplicitEditing || model.busy)
-            .accessibilityIdentifier("source.begin")
-            .help(model.preferences.allowExplicitEditing ? model.coordinator.commands.help(.beginEdit) : "请在设置的编辑页允许显式编辑")
-            Button { model.setViewMode(.reading) } label: { Text("返回阅读").barButton(width: 82) }
+            Button("开始编辑", systemImage: "square.and.pencil", action: model.beginEditing)
+                .disabled(!model.preferences.allowExplicitEditing || model.busy)
+                .accessibilityIdentifier("source.begin")
+                .help(model.preferences.allowExplicitEditing ? model.coordinator.commands.help(.beginEdit) : "请在设置的编辑页允许显式编辑")
+            Button("返回阅读") { model.setViewMode(.reading) }
                 .accessibilityIdentifier("source.read").help(model.coordinator.commands.help(.reading))
         }
-        .buttonStyle(.plain).contextBar(height: 38)
+        .buttonStyle(.bordered).contextBar(height: 38)
     }
 
     private var editingBar: some View {
@@ -97,17 +95,16 @@ struct SourceWorkspace<Preview: View>: View {
             Text("源文 · 编辑").fontWeight(.semibold)
             if model.isDirty {
                 Text(model.externalConflict ? "磁盘已修改" : "未保存").font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(red: 116 / 255, green: 81 / 255, blue: 19 / 255))
-                    .frame(width: 86, height: 22)
-                    .background(Color(red: 252 / 255, green: 232 / 255, blue: 192 / 255), in: Capsule())
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 9).padding(.vertical, 3)
+                    .background(Color.orange.opacity(0.16), in: Capsule())
+                    .overlay { Capsule().strokeBorder(Color.orange.opacity(0.55)) }
                     .accessibilityIdentifier("edit.dirty")
             }
             Spacer(minLength: 0)
-            Button { model.save() } label: {
-                Text(model.coordinator.commands.help(.save)).lineLimit(1).barButton(width: 104, primary: true)
-            }
-            .buttonStyle(.plain).disabled(!model.isDirty || model.busy).opacity(model.isDirty ? 1 : 0.5)
-            .accessibilityIdentifier("edit.save")
+            Button(model.coordinator.commands.help(.save)) { model.save() }
+                .buttonStyle(.borderedProminent).disabled(!model.isDirty || model.busy)
+                .accessibilityIdentifier("edit.save")
         }.contextBar(height: 43)
     }
 
@@ -141,13 +138,6 @@ private extension View {
         font(.system(size: 13)).lineLimit(1).padding(.horizontal, 18).frame(height: height)
             .background(Color(nsColor: .windowBackgroundColor))
             .overlay(alignment: .bottom) { Color(nsColor: .separatorColor).frame(height: 1) }
-    }
-    func barButton(width: CGFloat, primary: Bool = false) -> some View {
-        frame(width: width, height: 30).contentShape(Rectangle())
-            .background(primary ? Color.accentColor : Color(nsColor: .controlBackgroundColor),
-                        in: RoundedRectangle(cornerRadius: 6))
-            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)) }
-            .foregroundStyle(primary ? Color.white : Color.primary)
     }
 }
 #endif
